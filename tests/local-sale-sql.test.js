@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {PGlite} from '@electric-sql/pglite'
-test('SQL local sale: optional buyer, permissions, stock, four QR, concurrent attempts, retry, history and payout isolation',async()=>{
+test('SQL local sale: optional buyer and holders, permissions, stock, distinct QR, concurrency, retries and payout isolation',async()=>{
  const db=new PGlite(),org=crypto.randomUUID(),otherOrg=crypto.randomUUID(),event=crypto.randomUUID(),ticket=crypto.randomUUID()
  const people=Object.fromEntries(['admin','organizer','foreign','finance','checkin','customer','anonymous'].map(key=>[key,crypto.randomUUID()]))
  const scalar=async(sql,args=[])=>Object.values((await db.query(sql,args)).rows[0])[0]
@@ -40,6 +40,40 @@ test('SQL local sale: optional buyer, permissions, stock, four QR, concurrent at
  const namedHolders=(await db.query('select holder from tickets where order_id=$1 order by ticket_number',[named])).rows
  assert.equal(namedHolders[0].holder.name,'Pessoa Teste');assert.equal(namedHolders[0].holder.cpf,'52998224725');assert.equal(namedHolders[1].holder.cpf,null)
  await db.exec('reset role');assert.equal(await scalar('select count(*)::int from ticket_email_outbox where order_id=$1',[named]),1)
+ await db.exec(await readFile(new URL('../supabase/migrations/030_local_sale_participants.sql',import.meta.url),'utf8'))
+ const individualTicket=crypto.randomUUID(),comboTicket=crypto.randomUUID()
+ await db.query("insert into ticket_types(id,event_id,name,type,capacity,price_cents,details) values($1,$3,'Pista', 'individual',3,1000,'{}'),($2,$3,'Camarote 03','camarote',1,38900,'{\"wristbands\":4}')",[individualTicket,comboTicket,event])
+ await actor('organizer')
+ assert.equal((await scalar('select local_sale_capabilities($1)',[event])).participantNames,true)
+ assert.equal(await call(key),order)
+ assert.equal(await scalar('select create_local_sale($1,2,$2,$3,true,true,2000)',[namedTicket,namedBuyer,namedKey]),named)
+
+ const participantsKey=crypto.randomUUID()
+ const participantsSale=(buyer)=>scalar('select create_local_sale($1,3,$2,$3,true,true,3000)',[individualTicket,buyer,participantsKey])
+ await assert.rejects(participantsSale({participantNames:null}),/campo de nome por ingresso/)
+ await assert.rejects(participantsSale({participantNames:['Ana']}),/campo de nome por ingresso/)
+ await assert.rejects(participantsSale({participantNames:['Ana',{},'Caio']}),/nomes dos portadores/)
+ await assert.rejects(participantsSale({participantNames:['Ana','B'.repeat(121),'Caio']}),/nomes dos portadores/)
+ assert.equal(await scalar('select batch_remaining($1)',[individualTicket]),3)
+ const namedParticipants={...namedBuyer,participantNames:[' Ana ','Bruno','Caio']}
+ const participantsOrder=await participantsSale(namedParticipants)
+ const participantsTickets=(await db.query('select code,holder from tickets where order_id=$1 order by ticket_number',[participantsOrder])).rows
+ assert.deepEqual(participantsTickets.map(({holder})=>holder.name),['Ana','Bruno','Caio'])
+ assert.equal(new Set(participantsTickets.map(({code})=>code)).size,3)
+ assert.deepEqual(participantsTickets.map(({holder})=>[holder.cpf,holder.birthDate]),[[null,null],[null,null],[null,null]])
+ assert.equal(await participantsSale({...namedParticipants,participantNames:['Ana','Bruno','Caio']}),participantsOrder)
+ await assert.rejects(participantsSale({...namedParticipants,participantNames:['Outra pessoa','Bruno','Caio']}),/outros dados/)
+ await assert.rejects(participantsSale(namedBuyer),/outros dados/)
+
+ const comboKey=crypto.randomUUID()
+ const comboSale=(buyer)=>scalar('select create_local_sale($1,1,$2,$3,true,true,38900)',[comboTicket,buyer,comboKey])
+ await assert.rejects(comboSale({participantNames:['Ana']}),/campo de nome por ingresso/)
+ const comboOrder=await comboSale({...namedBuyer,participantNames:['','João','Lia','\t ']})
+ const comboHolders=(await db.query('select holder from tickets where order_id=$1 order by ticket_number',[comboOrder])).rows.map(({holder})=>holder)
+ assert.deepEqual(comboHolders.map(holder=>holder.name),['Pessoa Teste','João','Lia','Venda local'])
+ assert.equal(comboHolders[0].cpf,'52998224725')
+ assert.equal(comboHolders[0].birthDate,'2000-01-01')
+
  const overrideKey=crypto.randomUUID(),terms={name:'Venda personalizada',unitPriceCents:750}
  await actor('organizer')
  const customized=await scalar('select create_local_sale($1,1,$2,$3,true,true,750,$4)',[namedTicket,{},overrideKey,terms])
@@ -60,8 +94,14 @@ test('SQL local sale: optional buyer, permissions, stock, four QR, concurrent at
  await actor('admin');await assert.rejects(call(key),/outros dados/)
  await actor('organizer');assert.equal(await scalar('select check_in($1)',[rows[0].code]),'valid');assert.equal(await scalar('select check_in($1)',[rows[0].code]),'used')
  await assert.rejects(scalar('select cancel_order($1)',[order]),/utilizado/)
- await db.exec('reset role');assert.equal(await scalar("select count(*)::int from audit_log where event_id=$1 and action like 'local_sale.%'",[event]),4)
+ await db.exec('reset role');assert.equal(await scalar("select count(*)::int from audit_log where event_id=$1 and action like 'local_sale.%'",[event]),6)
  assert.equal(await scalar("select has_function_privilege('anon','public.create_local_sale(uuid,integer,jsonb,uuid,boolean,boolean,integer,jsonb)','execute')"),false)
+ await db.exec(await readFile(new URL('../docs/ROLLBACK-030-local-sale-participants.sql',import.meta.url),'utf8'))
+ await actor('organizer')
+ assert.equal((await scalar('select local_sale_capabilities($1)',[event])).participantNames,undefined)
+ assert.deepEqual((await db.query('select code,holder from tickets where order_id=$1 order by ticket_number',[participantsOrder])).rows,participantsTickets)
+ assert.equal(await call(key),order)
+ await db.exec('reset role')
  await db.exec(await readFile(new URL('../docs/ROLLBACK-029-local-sales.sql',import.meta.url),'utf8'))
  assert.equal(await scalar('select count(*)::int from tickets where order_id=$1',[order]),4)
  await assert.rejects(db.query("update orders set payout_status='paid' where id=$1",[order]),/não há repasse/)

@@ -7,7 +7,10 @@ test('17: Pix and status send order ID and authenticated Bearer; card refuses; e
  let session={access_token:'test-user-session'}
  globalThis.__payment17={auth:{getSession:async()=>({data:{session}})},functions:{invoke:async(name,options)=>{calls.push({name,...options});return {data:{status:'pending',qrCode:'pix-code'}}}}}
  try{
-  const source=(await fs.readFile(new URL('../src/services/inlinePayment.js',import.meta.url),'utf8')).replace("import { supabase } from '../lib/supabase'",'const supabase=globalThis.__payment17')
+  const paymentErrorsUrl=new URL('../src/utils/paymentErrors.js',import.meta.url)
+  const source=(await fs.readFile(new URL('../src/services/inlinePayment.js',import.meta.url),'utf8'))
+   .replace("import { supabase } from '../lib/supabase'",'const supabase=globalThis.__payment17')
+   .replace("from '../utils/paymentErrors'",`from ${JSON.stringify(paymentErrorsUrl.href)}`)
   const service=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
   await service.payInline('order-17','pix');await service.pollPayment('order-17')
   assert.deepEqual(calls.map(c=>c.body),[{action:'create_pix',orderId:'order-17'},{action:'status',orderId:'order-17'}])

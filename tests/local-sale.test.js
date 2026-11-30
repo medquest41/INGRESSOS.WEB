@@ -32,3 +32,22 @@ test('sale name and amount can change without modifying the numbered catalog uni
  assert.throws(()=>localSaleTerms(ticket,{name:'',unitPriceCents:30000}),/nome/)
  assert.throws(()=>localSaleTerms(ticket,{name:'Nome',unitPriceCents:-1}),/valor/)
 })
+
+test('participant names match each issued QR and are part of the original cash request',()=>{
+ const state={events:[event],orders:[]}
+ const input={
+  eventId:'e',ticketId:'t',quantity:1,buyer:{name:'Compradora',cpf:'529.982.247-25'},
+  requestId:crypto.randomUUID(),received:true,eligible:true,expectedCents:38900,
+  participantNames:[' Ana ','Bruno','','Diana'],
+ }
+ assert.throws(()=>createDemoLocalSale(state,admin,{...input,participantNames:['Ana']}),/um campo de nome por ingresso/)
+ assert.equal(state.orders.length,0)
+ const order=createDemoLocalSale(state,admin,input)
+ assert.deepEqual(order.ticketCodes.map(ticket=>ticket.holder.name),['Ana','Bruno','Venda local','Diana'])
+ assert.ok(order.ticketCodes.every(ticket=>ticket.holder.cpf===null))
+ assert.equal(order.buyer.name,'Compradora')
+ assert.equal(order.buyer.cpf,'52998224725')
+ assert.equal(createDemoLocalSale(state,admin,{...input,participantNames:['Ana','Bruno','','Diana']}),order)
+ assert.throws(()=>createDemoLocalSale(state,admin,{...input,participantNames:['Ana','Bruno','Caio','Diana']}),/outros dados/)
+ assert.equal(state.orders.length,1)
+})
