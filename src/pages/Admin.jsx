@@ -1,7 +1,7 @@
 import {orderFilterStatus,orderReportDetail,matchesOrderStatus,orderDetailLabels} from '../utils/orderReport'
 import LocalSaleForm from '../components/LocalSaleForm'
 import TicketEditorTools from '../components/TicketEditorTools'
-import {searchText} from '../utils/unitSelection'
+import {isExclusiveSaleUnit,searchText} from '../utils/unitSelection'
 import {eventSaveError,focusEditorError,clearEditorFieldError} from '../utils/eventSaveError'
 import EditorSection from '../components/EditorSection'
 import {editTicketDraft} from '../utils/groupUpgrade'
@@ -110,7 +110,7 @@ function formatCpf(value) {
 }
 
 export default function Admin() {
-  const { events, orders, saveEvent, deleteEvent, cancelOrder, markTicketUsed, getRemaining, summary = [], checkins = [] } = useEventStore()
+  const { events, orders, saveEvent, deleteEvent, cancelOrder, markTicketUsed, getRemaining, setUnitSoldInPerson, summary = [], checkins = [] } = useEventStore()
   const {
     currentUser,
     users,
@@ -151,6 +151,8 @@ export default function Admin() {
     setScanResult(null)
   }
   const [editing, setEditing] = useState(null)
+  const persistedUnits=events.find(event=>event.id===editing?.id)?.ticketTypes||[]
+  const markableUnitIds=new Set(persistedUnits.filter(isExclusiveSaleUnit).map(ticket=>ticket.id))
   const [saveError,setSaveError]=useState('')
   const [ticketSearch,setTicketSearch]=useState('')
   const [newTicketId,setNewTicketId]=useState(null)
@@ -236,6 +238,15 @@ export default function Admin() {
 
   function updateTicket(index, field, value) {
     setEditing(current=>editTicketDraft(current,index,field,value,{originalTickets:events.find(event=>event.id===current.id)?.ticketTypes||[],orders}))
+  }
+
+  async function updateInPersonSale(eventId, ticketId, nextSoldInPerson) {
+    const soldInPerson=await setUnitSoldInPerson(eventId,ticketId,nextSoldInPerson)
+    setEditing(current=>current?.id===eventId?{
+      ...current,
+      ticketTypes:current.ticketTypes.map(ticket=>ticket.id===ticketId?{...ticket,soldInPerson}:ticket),
+    }:current)
+    return soldInPerson
   }
 
   function addTicket() {
@@ -326,7 +337,7 @@ export default function Admin() {
     duplicated.badge = 'CÓPIA'
     duplicated.ticketTypes = (duplicated.ticketTypes || []).map((ticket, index) => ({
       ...ticket,
-      id: `${ticket.id || 'ing'}-${id}-${index}`, legacyId: undefined,
+      id: `${ticket.id || 'ing'}-${id}-${index}`, legacyId: undefined, soldInPerson: false,
     }))
     try { await saveEvent(duplicated); setEditing(isLocalDemo?duplicated:null) } catch (err) { window.alert(err.message) }
   }
@@ -556,7 +567,19 @@ export default function Admin() {
                 <p className="ticket-editor-explanation">Clique na faixa de um ingresso ou lote para abrir a edição. Para criar áreas reservadas com vários números, abra “Mapa do evento, camarotes e mesas” acima.</p>
                 <TicketEditorTools tickets={editing.ticketTypes} query={ticketSearch} onQuery={setTicketSearch}/>
                 {editing.ticketTypes.map((ticket, index) => (
-                  <TicketBatchEditor onConfigureTables={options=>configureTables(ticket.id,options)} autoReveal={ticket.id===newTicketId} hidden={!searchText([ticket.name,ticket.sector,ticket.batch].join(' ')).includes(searchText(ticketSearch))} key={ticket.id} ticket={ticket} index={index} isLocalDemo={isLocalDemo} hasOrders={orders.some(order=>order.ticketId===ticket.id)} onChange={(field, value) => updateTicket(index, field, value)} onRemove={() => removeTicket(index)} />
+                  <TicketBatchEditor
+                    key={ticket.id}
+                    ticket={ticket}
+                    index={index}
+                    isLocalDemo={isLocalDemo}
+                    autoReveal={ticket.id===newTicketId}
+                    hidden={!searchText([ticket.name,ticket.sector,ticket.batch].join(' ')).includes(searchText(ticketSearch))}
+                    hasOrders={orders.some(order=>order.ticketId===ticket.id)}
+                    onConfigureTables={options=>configureTables(ticket.id,options)}
+                    onChange={(field,value)=>updateTicket(index,field,value)}
+                    onRemove={()=>removeTicket(index)}
+                    onSetSoldInPerson={markableUnitIds.has(ticket.id)&&isExclusiveSaleUnit(ticket)?sold=>updateInPersonSale(editing.id,ticket.id,sold):undefined}
+                  />
                 ))}
                 <div className="ticket-section-save"><button type="button" className="primary-small" disabled={uploadingImage} onClick={save}><Save size={17}/>{uploadingImage ? 'Aguarde...' : 'Salvar ingressos e preços'}</button><small>Salva o evento com os ingressos, lotes e preços atuais.</small></div>
               </EditorSection>

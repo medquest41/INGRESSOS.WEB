@@ -9,6 +9,7 @@ import { canManage, ownsEvent, ownsOrder, quote, validateBuyer, checkTicket, app
 import { validateParticipants } from '../utils/experience'
 import { mockPayment } from '../services/payment'
 import { calculateFees, payoutAmount } from '../utils/fees'
+import {isExclusiveSaleUnit} from '../utils/unitSelection'
 const EventContext = createContext(null)
 const KEY = 'ingressos_platform_v2'
 function read(key, fallback) {
@@ -49,6 +50,13 @@ export function LocalEventProvider({ children }) {
       const old = fresh.events.find(e => e.id === input.id)
       if (!canManage(currentUser, old || input)) throw new Error('Sem permissão para editar este evento.')
       const event = normalize(closeSoldOutSales(preserveRemovedTickets(input,old?.ticketTypes)))
+      for(const ticket of event.ticketTypes){
+        const saved=old?.ticketTypes.find(item=>item.id===ticket.id)
+        ticket.soldInPerson=saved?.soldInPerson===true
+        if(ticket.soldInPerson&&!isExclusiveSaleUnit({...ticket,retiredForSales:false})){
+          throw new Error('Desfaça a marca de vendido presencialmente antes de alterar o tipo ou estoque da unidade.')
+        }
+      }
       if(currentUser.role!=='admin'||currentUser.email!==PRIMARY_ADMIN_EMAIL){for(const key of ['activityMode','activityMin','activityMax'])event[key]=old?.[key]}
       if(!['Livre','12+','14+','16+','18+'].includes(event.ageRating||'Livre'))throw Error('Classificação inválida.')
       const primaryAdmin = currentUser.role === 'admin' && String(currentUser.email || '').toLowerCase() === PRIMARY_ADMIN_EMAIL
@@ -73,6 +81,21 @@ export function LocalEventProvider({ children }) {
       for(const t of event.ticketTypes)if(t.type==='camarote'&&(t.available!==1||!Number.isInteger(Number(t.wristbands))||Number(t.wristbands)<1||Number(t.wristbands)>100))throw Error('Camarote: estoque 1 e entre 1 e 100 pulseiras.');
       for(const t of old?.ticketTypes||[]){const n=event.ticketTypes.find(x=>x.id===t.id);if(n&&(t.type==='camarote'||n.type==='camarote')&&fresh.orders.some(o=>o.ticketId===t.id)&&(n.type!==t.type||Number(n.wristbands)!==Number(t.wristbands)))throw Error('Preserve modalidade e pulseiras dos camarotes com histórico.')}
       fresh.events = old ? fresh.events.map(e => e.id === event.id ? event : e) : [event, ...fresh.events]
+    })
+  }
+  async function setUnitSoldInPerson(eventId,ticketId,sold){
+    return mutate(sold?'Unidade marcada como vendida presencialmente':'Marcação de venda presencial removida',eventId,fresh=>{
+      const event=fresh.events.find(item=>item.id===eventId)
+      if(!currentUser?.active||currentUser.guest||!canManage(currentUser,event))throw new Error('Sem permissão para editar esta unidade.')
+      const ticket=event.ticketTypes.find(item=>item.id===ticketId)
+      if(typeof sold!=='boolean'||!isExclusiveSaleUnit(ticket))throw new Error('A marcação vale para uma unidade exclusiva já cadastrada.')
+      if(sold&&fresh.orders.some(order=>String(order.eventId)===String(eventId)&&order.ticketId===ticketId&&
+        (order.status==='approved'||!order.status||order.paymentReview||
+          order.status==='pending'&&(!order.expiresAt||Date.parse(order.expiresAt)>Date.now())))){
+        throw new Error('Esta unidade já tem um pedido pago ou uma reserva em andamento.')
+      }
+      ticket.soldInPerson=sold
+      return sold
     })
   }
   async function deleteEvent(eventId) {
@@ -154,7 +177,7 @@ export function LocalEventProvider({ children }) {
   const events = data.events.filter(e => (e.published && !e.archived) || ownsEvent(currentUser, e))
   const orders = data.orders.filter(o => ownsOrder(currentUser, o) || (['admin', 'organizador', 'financeiro', 'checkin'].includes(currentUser?.role) && ownsEvent(currentUser, data.events.find(e => e.id === o.eventId))))
   const createLocalSale=input=>mutate('Venda local registrada sem taxa',input.eventId,fresh=>createDemoLocalSale(fresh,currentUser,input))
-  return <EventContext.Provider value={{ events, orders, recordPayout, createLocalSale, saveEvent, deleteEvent, placeOrder, cancelOrder, markTicketUsed, saveCoupon, coupons: data.coupons.filter(c => ownsEvent(currentUser, data.events.find(e => e.id === c.eventId))), history: data.history.filter(h => currentUser?.role === 'admin' || ownsEvent(currentUser, data.events.find(e => e.id === h.eventId))), getRemaining: (event, ticket) => remaining(event, ticket, data.orders), getQuote: (event, ticket, quantity, coupon) => quote(event, ticket, quantity, coupon, data.coupons, data.orders) }}>{children}</EventContext.Provider>
+  return <EventContext.Provider value={{ events, orders, recordPayout, createLocalSale, saveEvent, setUnitSoldInPerson, deleteEvent, placeOrder, cancelOrder, markTicketUsed, saveCoupon, coupons: data.coupons.filter(c => ownsEvent(currentUser, data.events.find(e => e.id === c.eventId))), history: data.history.filter(h => currentUser?.role === 'admin' || ownsEvent(currentUser, data.events.find(e => e.id === h.eventId))), getRemaining: (event, ticket) => remaining(event, ticket, data.orders), getQuote: (event, ticket, quantity, coupon) => quote(event, ticket, quantity, coupon, data.coupons, data.orders) }}>{children}</EventContext.Provider>
 }
 export function useLocalEventStore() {
   const ctx = useContext(EventContext)

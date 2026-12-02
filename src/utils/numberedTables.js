@@ -12,7 +12,7 @@ export function configureNumberedTables(event,ticketId,{count,start=1},id=()=>cr
  if(existing.length&&(start!==Number(source.tableStart)||count<existing.length))throw Error('As mesas existentes foram preservadas. Mantenha o número inicial e uma quantidade igual ou maior. Para bloquear uma mesa, desative sua venda no cartão dela.')
  const name=source.name.trim()
  const parent={...source,id:parentId,active:false,numberedCategoryId:categoryId,tableCount:count,tableStart:start,tableUnitsActive:source.tableUnitsActive??source.active!==false}
- delete parent.tableQuantityDraft;delete parent.tableStartDraft
+ delete parent.tableQuantityDraft;delete parent.tableStartDraft;delete parent.soldInPerson
  const first=source.numberedCategoryId?null:source
  const names=new Set(event.ticketTypes.filter(t=>t.id!==first?.id).map(t=>String(t.name||'').trim().toLocaleLowerCase('pt-BR')))
  const added=[]
@@ -23,7 +23,7 @@ export function configureNumberedTables(event,ticketId,{count,start=1},id=()=>cr
   const original=i===0?first:null
   const unit={...(original||source),id:original?.id||id(),name:unitName,unitNumber:number,tableOfferId:parentId,reservationCategoryId:categoryId,reservationCategoryName:name.slice(0,60),reservationKind:'table',active:original?original.active!==false:parent.tableUnitsActive,available:1,mapPositioned:original?original.mapX!=null&&original.mapY!=null:false}
   for(const field of ['numberedCategoryId','tableCount','tableStart','tableUnitsActive','tableQuantityDraft','tableStartDraft'])delete unit[field]
-  if(!original){delete unit.mapX;delete unit.mapY}
+  if(!original){delete unit.mapX;delete unit.mapY;delete unit.soldInPerson}
   added.push(unit)
  }
  const categories=event.reservationCategories||[]

@@ -78,7 +78,7 @@ export default function CamaroteMap({event,getRemaining=()=>1,onSelect,onBuy,sel
  }
  if(!hasRooms&&!editor)return null
  let url='';try{url=venueMapUrl(event.venueMapImage,{local})}catch{/* schematic remains usable */}
- const status=t=>t.active===false?'blocked':!editor&&scheduledTicketRelease(t,releaseNow)?'unavailable':!verified?'unavailable':(!editor&&!local?statuses[t.id]||'unavailable':getRemaining(event,t)>0?'available':'unavailable')
+ const status=t=>t.soldInPerson?'sold':t.active===false?'blocked':!editor&&scheduledTicketRelease(t,releaseNow)?'unavailable':!verified?'unavailable':(!editor&&!local?statuses[t.id]||'unavailable':getRemaining(event,t)>0?'available':'unavailable')
  const current=visibleRooms.find(t=>t.id===currentId)
  return <section className={'camarote-section'+(editor?' editor-mode':shopping?' shopping-mode':'')} id="unidades-numeradas" aria-label={editor?'Posicionar unidades numeradas':readOnly?'Mapa da unidade escolhida':'Escolha sua unidade numerada'}>
   <div className="map-section-heading"><h2>{editor?'Posicione as unidades numeradas':readOnly?'Confira sua unidade no mapa':event.venueMapTitle||'Camarotes, mesas e unidades numeradas'}</h2>{editor&&onEditEvent&&<MapItemsMenu event={event} onChange={onEditEvent} onAdded={selectEditing}/>}</div>

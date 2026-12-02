@@ -1,5 +1,8 @@
 import {getReservedCategories,unitKind} from './reservedUnits.js'
 export const searchText=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim()
+export function isExclusiveSaleUnit(ticket){
+ return ['camarote','table'].includes(ticket?.type)&&Number(ticket.available)===1&&!ticket.numberedCategoryId&&!ticket.retiredForSales
+}
 export function requiredUnitCategory(event,ticket){
  if(event&&ticket?.numberedCategoryId)return getReservedCategories(event).find(c=>c.id===ticket.numberedCategoryId)||{id:ticket.numberedCategoryId,name:ticket.name}
  if(!event||!ticket||ticket.type==='camarote')return null

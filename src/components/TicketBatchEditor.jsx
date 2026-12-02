@@ -2,10 +2,13 @@ import TableQuantityEditor from './TableQuantityEditor'
 import { toBrasiliaInput, fromBrasiliaInput } from '../utils/batchTime'
 import './TicketBatchEditor.css'
 import {ticketHighlights} from '../utils/ticketPresentation'
-import {useLayoutEffect,useRef} from 'react'
+import {useLayoutEffect,useRef,useState} from 'react'
 
-export default function TicketBatchEditor({ ticket, index, isLocalDemo, hasOrders=false, hidden=false, autoReveal=false, onConfigureTables, onChange, onRemove }) {
+export default function TicketBatchEditor({ ticket, index, isLocalDemo, hasOrders=false, hidden=false, autoReveal=false, onConfigureTables, onChange, onRemove, onSetSoldInPerson }) {
   const editor=useRef(null)
+  const [savingSale,setSavingSale]=useState(false)
+  const [saleNotice,setSaleNotice]=useState(null)
+  const soldInPerson=ticket.soldInPerson===true
   const canConfigureTables=!!onConfigureTables&&ticket.type==='camarote'&&ticket.reservationKind==='table'&&!ticket.unitNumber
   useLayoutEffect(()=>{
     if(!autoReveal||!editor.current)return
@@ -14,11 +17,29 @@ export default function TicketBatchEditor({ ticket, index, isLocalDemo, hasOrder
     name?.focus({preventScroll:true})
     name?.scrollIntoView({block:'center',behavior:'auto'})
   },[autoReveal])
-  return <details ref={editor} open={autoReveal||undefined} hidden={hidden} className="ticket-batch-editor" data-ticket-index={index} aria-label={`Ingresso ${index + 1}`}><summary className="ticket-batch-summary"><span><small>INGRESSO {index+1}</small><strong>{ticket.name||'Novo ingresso'}{ticket.retiredForSales?' • Histórico preservado':''}{ticket.batch?' • '+ticket.batch:''}</strong><span>{ticket.price!==''&&ticket.price!=null?Number(ticket.price).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):'Preço a preencher'} • {ticket.type==='camarote'?(ticket.wristbands!==''&&ticket.wristbands!=null?ticket.wristbands+' ingressos por unidade':'Ingressos por unidade a preencher'):(ticket.available!==''&&ticket.available!=null?ticket.available+' unidades':'Estoque a preencher')}</span></span><span className="ticket-batch-expand"><span className="ticket-show">Abrir edição ▾</span><span className="ticket-hide">Recolher ▴</span></span></summary><div className="ticket-batch-content">
+  async function changeSaleStatus(){
+    setSavingSale(true)
+    setSaleNotice(null)
+    try {
+      const sold=await onSetSoldInPerson(!soldInPerson)
+      setSaleNotice({type:'status',text:sold?'Venda presencial marcada.':'Marcação de venda presencial removida.'})
+    } catch (error) {
+      setSaleNotice({type:'alert',text:error?.message||'Não foi possível atualizar esta unidade. Tente novamente.'})
+    } finally {
+      setSavingSale(false)
+    }
+  }
+
+  return <details ref={editor} open={autoReveal||undefined} hidden={hidden} className="ticket-batch-editor" data-ticket-index={index} aria-label={`Ingresso ${index + 1}`}><summary className="ticket-batch-summary"><span><small>INGRESSO {index+1}</small><strong>{ticket.name||'Novo ingresso'}{ticket.retiredForSales?' • Histórico preservado':''}{ticket.batch?' • '+ticket.batch:''}</strong><span>{ticket.price!==''&&ticket.price!=null?Number(ticket.price).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):'Preço a preencher'} • {ticket.type==='camarote'?(ticket.wristbands!==''&&ticket.wristbands!=null?ticket.wristbands+' ingressos por unidade':'Ingressos por unidade a preencher'):(ticket.available!==''&&ticket.available!=null?ticket.available+' unidades':'Estoque a preencher')}</span>{soldInPerson&&<small className="ticket-in-person-badge">Vendido presencialmente</small>}</span><span className="ticket-batch-expand"><span className="ticket-show">Abrir edição ▾</span><span className="ticket-hide">Recolher ▴</span></span></summary><div className="ticket-batch-content">
     <header>
       <div><span>INGRESSO {index + 1}</span><h4>{ticket.name || 'Novo ingresso'}</h4></div>
-      <button type="button" className="danger" onClick={onRemove}>Excluir este ingresso</button>
+      <div className="ticket-batch-header-actions">
+        {onSetSoldInPerson&&<button type="button" className={soldInPerson?'ghost-btn':'primary-small'} disabled={savingSale} onClick={changeSaleStatus}>{savingSale?'Atualizando…':soldInPerson?'Desfazer marcação de vendido':'Marcar como vendido presencialmente'}</button>}
+        <button type="button" className="danger" onClick={onRemove}>Excluir este ingresso</button>
+      </div>
     </header>
+    {onSetSoldInPerson&&<p className="ticket-in-person-hint">A marcação bloqueia novas compras desta unidade na hora. Para registrar a venda e emitir QR Codes de uma vez, use Gerar ingresso (venda local).</p>}
+    {saleNotice&&<p className="ticket-in-person-feedback" role={saleNotice.type}>{saleNotice.text}</p>}
     <div className="ticket-batch-fields">{ticket.reservationCategoryName&&<p>Categoria: <strong>{ticket.reservationCategoryName}</strong></p>}
       <label>Nome do ingresso<input data-field="name" value={ticket.name} onChange={e => onChange('name', e.target.value)} placeholder="Ex.: Pista, VIP, Camarote 01" /></label>
       {ticket.salesPredecessorId&&<p role="status">Nova opção de Grupo para as próximas compras. Ao salvar, o cadastro anterior sai das novas vendas e seus pedidos e QR Codes continuam preservados.</p>}

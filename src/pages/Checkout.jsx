@@ -53,6 +53,7 @@ export default function Checkout() {
     if(participantsSaved&&resumePayment.current){resumePayment.current=false;setParticipantsOpen(false);buyerForm.current?.requestSubmit()}
   },[participantsSaved])
   const [hasReservation, setHasReservation] = useState(false)
+  const soldInPerson=ticket?.soldInPerson===true&&!hasReservation
   const [reservationId,setReservationId]=useState(null)
   const [reservedTotals,setReservedTotals]=useState(null)
   const paymentConfirmed=useCallback(()=>{try{if(currentUser?.id&&event?.id&&ticket?.id)localStorage.removeItem('ingressos_checkout_draft_v1:'+currentUser.id+':'+event.id+':'+ticket.id)}catch{/* optional storage */}refresh?.();navigate('/ingressos',{replace:true,state:{approved:true,approvedOrderId:reservationId}})},[navigate,refresh,currentUser?.id,event?.id,ticket?.id,reservationId])
@@ -85,17 +86,17 @@ export default function Checkout() {
   const idempotencyKey = useRef(crypto.randomUUID())
   const quoteTicketId=ticket?.id
   useEffect(()=>{
-    if(isLocalDemo||!quoteTicketId||!currentUser)return
+    if(isLocalDemo||!quoteTicketId||!currentUser||soldInPerson)return
     let active=true;setQuoteBusy(true);setServerQuote(null);setServerError('')
     const timer=setTimeout(()=>{quoteRemote(quoteTicketId,quantity,coupon).then(q=>{if(active)setServerQuote(q)}).catch(err=>{if(active)setServerError(err.message)}).finally(()=>{if(active)setQuoteBusy(false)})},300)
     return()=>{active=false;clearTimeout(timer)}
-  },[isLocalDemo,quoteTicketId,quantity,coupon,quoteRemote,currentUser])
+  },[isLocalDemo,quoteTicketId,quantity,coupon,quoteRemote,currentUser,soldInPerson])
   let totals, quoteError = ''
   try { totals = getQuote(event, ticket, quantity, coupon) } catch (err) { quoteError = err.message }
   if(!isLocalDemo){totals=reservedTotals||serverQuote;quoteError=serverError}
   async function finish(e) {
     e.preventDefault()
-    if (pending.current || !totals || requiredUnitCategory(event,ticket)) return
+    if (pending.current || !totals || soldInPerson || requiredUnitCategory(event,ticket)) return
     pending.current = true; setBusy(true); setError('')
     try {
       if(participantCount>1&&!participantsSaved){resumePayment.current=true;setParticipantsOpen(true);return}
@@ -106,6 +107,7 @@ export default function Checkout() {
       navigate('/ingressos', { replace: true, state: { approved: true, approvedOrderId: typeof order === 'string'?order:order.id } })
     } catch (err) { setError(err.message) } finally { pending.current = false; setBusy(false) }
   }
+  if(soldInPerson&&event.published&&!event.archived)return <main className="empty-page"><h1>{ticket.name} já foi vendido presencialmente.</h1><Link to={getEventPublicPath(event)+'#ingressos'}>Ver outras opções do evento</Link></main>
   const neededCategory=requiredUnitCategory(event,ticket)
   if(neededCategory&&!hasReservation)return <main className="checkout-wrap"><section><Link to={getEventPublicPath(event)}>← Voltar ao evento</Link><h1>Escolha o número da sua unidade</h1><p>Antes de preencher seus dados, selecione qual {neededCategory.prefix||neededCategory.name} deseja comprar. Nenhum pagamento foi iniciado.</p><EventSeating event={event} openRequest={1} initialCategory={neededCategory.id} getRemaining={getRemaining} local={isLocalDemo} onBuy={chosen=>{const next=new URLSearchParams(params);next.set('ticket',chosen.id);next.set('q','1');navigate('/checkout?'+next.toString(),{replace:true})}}/></section></main>
   if(!currentUser)return <main className="auth-wrap"><section className="auth-card"><h1>Como você quer comprar?</h1><p>Continue sem senha ou use sua conta da Ingressos Experiences.</p><p>Na compra rápida, volte a Meus ingressos neste mesmo navegador. Salve o PDF após a confirmação. Para recuperar em outro aparelho, use uma conta com o e-mail da compra confirmado.</p>{error&&<p role="alert">{error}</p>}<button className="checkout-button" disabled={busy} onClick={async()=>{setBusy(true);try{await startGuest()}catch(err){setError(err.message)}finally{setBusy(false)}}}>Compra rápida sem conta</button><Link to={'/login?returnTo='+encodeURIComponent(window.location.pathname+window.location.search)}>Entrar / Criar conta</Link></section></main>

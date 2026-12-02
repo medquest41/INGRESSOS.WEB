@@ -2,6 +2,12 @@
 .ticket-batch-editor header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
 .ticket-batch-editor header span { color: var(--gold,#d4af37); font-size: 11px; font-weight: 700; letter-spacing: .09em; }
 .ticket-batch-editor h4 { margin: 5px 0 0; font-size: 21px; }
+.ticket-batch-header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.ticket-batch-summary .ticket-in-person-badge { justify-self: start; color: #f9dea0; background: #352b17; border: 1px solid #715a2f; border-radius: 6px; padding: 4px 8px; letter-spacing: 0; }
+.ticket-in-person-hint, .ticket-in-person-feedback { margin: 0 0 16px; font-size: 13px; line-height: 1.5; }
+.ticket-in-person-hint { color: #c5d3ca; }
+.ticket-in-person-feedback { color: #adf0c7; }
+.ticket-in-person-feedback[role=alert] { color: #ffb4b4; }
 .ticket-batch-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; }
 .ticket-batch-fields label { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 14px; color: #c5d3ca; }
 .ticket-batch-fields input,.ticket-batch-fields select { width: 100%; min-width: 0; box-sizing: border-box; min-height: 48px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: #07110d; color: white; font: inherit; }

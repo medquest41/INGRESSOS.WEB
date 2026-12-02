@@ -59,7 +59,8 @@ export default function Evento() {
   )
 
   const {root:motionRoot,enabled:motionEnabled,paused:motionPaused,reduced:motionReduced,toggle:toggleMotion}=useEventMotion(event?.id)
-  const [selectedTicket, setSelectedTicket] = useState(null)
+  const [selectedTicketId, setSelectedTicketId] = useState(null)
+  const selectedTicket=event?.ticketTypes.find(ticket=>ticket.id===selectedTicketId)
   const [quantity, setQuantity] = useState(1)
   const [copied, setCopied] = useState(false)
   const [seatingRequest,setSeatingRequest]=useState(0)
@@ -82,12 +83,12 @@ export default function Evento() {
 
   function choose(ticket) {
     const category=requiredUnitCategory(event,ticket);if(category){setSeatingCategory(category.id);setSeatingRequest(n=>n+1);return}
-    setSelectedTicket(ticket)
+    setSelectedTicketId(ticket.id)
     setQuantity(1)
   }
 
   function checkout(chosen=selectedTicket) {
-    if (!chosen?.id) return
+    if (!chosen?.id || chosen.soldInPerson) return
     const category=requiredUnitCategory(event,chosen);if(category){setSeatingCategory(category.id);setSeatingRequest(n=>n+1);return}
     const params = new URLSearchParams({ event: event.id, ticket: chosen.id, q: String(chosen.type==='camarote'?1:quantity) })
     const source = searchParams.get('ref') || searchParams.get('utm_source')
@@ -203,7 +204,7 @@ export default function Evento() {
                   )}
                   <div className="summary-values"><div><span>Subtotal</span><strong>{brl(subtotal)}</strong></div><div><span>Taxa de serviço</span><strong>{brl(fee)}</strong></div></div>
                   <div className="summary-total"><span>Total</span><strong>{brl(total)}</strong></div>
-                  <button className="checkout-button" onClick={()=>checkout()}>Continuar para checkout <ArrowRight size={19} /></button>
+                  <button className="checkout-button" disabled={selectedTicket.soldInPerson===true} onClick={()=>checkout()}>{selectedTicket.soldInPerson?'Vendido presencialmente':'Continuar para checkout'} <ArrowRight size={19} /></button>
                   <div className="summary-security"><ShieldCheck size={16} />Ambiente seguro e ingresso protegido.</div>
                 </>
               )}

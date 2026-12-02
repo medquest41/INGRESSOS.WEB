@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {PGlite} from '@electric-sql/pglite'
-test('SQL local sale: optional buyer and holders, permissions, stock, distinct QR, concurrency, retries and payout isolation',async()=>{
+test('SQL local sale: optional buyers and holders, permissions, stock, QR, retries and per-unit sale marking',async t=>{
  const db=new PGlite(),org=crypto.randomUUID(),otherOrg=crypto.randomUUID(),event=crypto.randomUUID(),ticket=crypto.randomUUID()
  const people=Object.fromEntries(['admin','organizer','foreign','finance','checkin','customer','anonymous'].map(key=>[key,crypto.randomUUID()]))
  const scalar=async(sql,args=[])=>Object.values((await db.query(sql,args)).rows[0])[0]
@@ -96,6 +96,84 @@ test('SQL local sale: optional buyer and holders, permissions, stock, distinct Q
  await assert.rejects(scalar('select cancel_order($1)',[order]),/utilizado/)
  await db.exec('reset role');assert.equal(await scalar("select count(*)::int from audit_log where event_id=$1 and action like 'local_sale.%'",[event]),6)
  assert.equal(await scalar("select has_function_privilege('anon','public.create_local_sale(uuid,integer,jsonb,uuid,boolean,boolean,integer,jsonb)','execute')"),false)
+ await t.test('per-unit in-person marking protects checkouts and preserves orders, settings and sibling stock',async()=>{
+  const migration=await readFile(new URL('../supabase/migrations/031_unit_sold_in_person.sql',import.meta.url),'utf8')
+  const rollback=await readFile(new URL('../docs/ROLLBACK-031-unit-sold-in-person.sql',import.meta.url),'utf8')
+  const selected=crypto.randomUUID(),sibling=crypto.randomUUID(),selector=crypto.randomUUID(),legacy=crypto.randomUUID()
+  const originalOpen=await scalar("select pg_get_functiondef('public.batch_open(uuid)'::regprocedure)")
+  await db.exec(migration)
+  await db.query(`insert into ticket_types(id,event_id,name,type,capacity,price_cents,details)
+   values($1,$5,'Camarote 05','camarote',1,38900,'{"wristbands":4,"unitNumber":5}'),
+   ($2,$5,'Camarote 06','camarote',1,38900,'{"wristbands":4,"unitNumber":6}'),
+   ($3,$5,'Seletor','camarote',1,38900,'{"wristbands":4,"numberedCategoryId":"table"}'),
+   ($4,$5,'Mesa tradicional','table',1,38900,'{}')`,[selected,sibling,selector,legacy,event])
+  const mark=(unit,sold)=>scalar('select set_unit_sold_in_person($1,$2,$3)',[event,unit,sold])
+  const availability=unit=>scalar('select status from camarote_availability($1) where id=$2',[event,unit])
+  async function stock(unit,remaining,open){
+   assert.deepEqual((await db.query('select remaining,open from catalog_stock() where id=$1',[unit])).rows,[{remaining,open}])
+  }
+  assert.equal(await scalar("select has_function_privilege('anon','public.set_unit_sold_in_person(uuid,uuid,boolean)','execute')"),false)
+  for(const who of ['foreign','finance','checkin','customer','anonymous']){
+   await actor(who);await assert.rejects(mark(selected,true),/Sem permissão/)
+  }
+  await actor('organizer')
+  await assert.rejects(mark(selector,true),/exclusivo/)
+  await assert.rejects(mark(individualTicket,true),/exclusivo/)
+  await assert.rejects(mark(comboTicket,true),/venda ou reserva/)
+  await assert.rejects(db.query('update ticket_types set sold_in_person=true where id=$1',[selected]),/permission denied/)
+  const onlineBuyer={name:'Compra em andamento',cpf:'52998224725',phone:'45999999999',birthDate:'2000-01-01'}
+  await actor('customer')
+  const cart=await scalar("select create_order($1,1,$2,'',$3,null,null)",[selected,onlineBuyer,crypto.randomUUID()])
+  await actor('organizer')
+  await assert.rejects(mark(selected,true),/venda ou reserva/)
+  await db.exec('reset role')
+  await db.query("update orders set expires_at=now()-interval '1 second',payment_review=true where id=$1",[cart])
+  await actor('organizer')
+  await assert.rejects(mark(selected,true),/venda ou reserva/)
+  await db.exec('reset role')
+  await db.query('update orders set payment_review=false where id=$1',[cart])
+  await actor('organizer')
+  assert.equal(await mark(selected,true),true)
+  assert.equal(await mark(selected,true),true)
+  await stock(selected,0,false)
+  await stock(sibling,1,true)
+  assert.equal(await availability(selected),'sold')
+  assert.equal(await availability(sibling),'available')
+  assert.equal(await scalar('select active from ticket_types where id=$1',[selected]),true)
+  assert.equal(await scalar('select count(*)::int from orders where ticket_type_id=$1',[selected]),1)
+  assert.equal(await scalar('select count(*)::int from tickets where order_id=$1',[cart]),0)
+  await assert.rejects(scalar("select create_local_sale($1,1,'{}',$2,true,true,38900)",[selected,crypto.randomUUID()]),/liberado/)
+  await actor('customer')
+  await assert.rejects(scalar("select quote_order($1,1,'')",[selected]),/indisponível/)
+  await assert.rejects(scalar("select create_order($1,1,$2,'',$3,null,null)",[selected,onlineBuyer,crypto.randomUUID()]),/indisponível/)
+  await db.exec('reset role')
+  await assert.rejects(db.query("update orders set expires_at=now()+interval '5 minutes' where id=$1",[cart]),/vendida presencialmente/)
+  await assert.rejects(db.query("update orders set status='approved' where id=$1",[cart]),/vendida presencialmente/)
+  const editPayload=await scalar(`select jsonb_build_object(
+   'id',e.id,'slug',e.slug,'title',e.title,'organizerId',e.organization_id,'published',e.published,
+   'ticketTypes', (select jsonb_agg(tt.details || jsonb_build_object(
+    'id',tt.id,'name',tt.name,'batch',tt.batch,'type',tt.type,'price',tt.price_cents/100.0,
+    'available',tt.capacity,'active',tt.active,'soldInPerson',false
+   )) from ticket_types tt where tt.event_id=e.id)
+  ) from events e where e.id=$1`,[event])
+  await actor('organizer')
+  assert.equal(await scalar('select save_event($1)',[editPayload]),event)
+  await stock(selected,0,false)
+  assert.equal(await mark(selected,false),false)
+  await stock(selected,1,true)
+  assert.equal(await availability(selected),'available')
+  assert.equal(await scalar("select count(*)::int from audit_log where event_id=$1 and action like 'unit.sold_in_person.%'",[event]),2)
+  assert.equal(await mark(legacy,true),true)
+  await db.exec('reset role')
+  await db.exec(rollback)
+  assert.equal(await scalar("select to_regprocedure('public.set_unit_sold_in_person(uuid,uuid,boolean)') is null"),true)
+  await stock(legacy,0,false)
+  await db.exec(migration)
+  await actor('organizer');assert.equal(await mark(legacy,false),false)
+  await db.exec('reset role')
+  await db.exec(rollback)
+  assert.equal(await scalar("select pg_get_functiondef('public.batch_open(uuid)'::regprocedure)"),originalOpen)
+ })
  await db.exec(await readFile(new URL('../docs/ROLLBACK-030-local-sale-participants.sql',import.meta.url),'utf8'))
  await actor('organizer')
  assert.equal((await scalar('select local_sale_capabilities($1)',[event])).participantNames,undefined)

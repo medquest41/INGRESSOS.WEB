@@ -12,6 +12,7 @@ export const ticketSalesClosed=(event,ticket)=>ticketHighlightValue(ticket,event
 export function closeSoldOutSales(event){return {...event,ticketTypes:(event.ticketTypes||[]).map(ticket=>ticketSalesClosed(event,ticket)?{...ticket,active:false}:ticket)}}
 
 export function ticketAvailabilityLabel(ticket,remaining,now=Date.now()){
+ if(ticket.soldInPerson)return 'Vendido presencialmente'
  if(remaining>0)return remaining+' disponíveis'
  if(ticket.endsAt&&new Date(ticket.endsAt).getTime()<=now)return 'Vendas encerradas'
  if(ticket.sequential&&Number(ticket.remaining??ticket.available)>0)return 'Aguardando lote anterior'
