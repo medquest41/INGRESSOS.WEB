@@ -231,3 +231,62 @@ test('central promoter card copies a ticket-sales link and refreshes attributed 
  await expect(sales.getByRole('link',{name:'Abrir promotores do evento'})).toHaveAttribute('href',`/admin/evento/${eventId}/event_promoters`)
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
 })
+
+test('promoter personal dashboard picks the event, copies its sales link and refreshes confirmed earnings',async({page,context})=>{
+ await context.grantPermissions(['clipboard-read','clipboard-write'])
+ await page.clock.install()
+ await page.addInitScript(id=>sessionStorage.setItem('promoter-welcome:'+id,'seen'),userId)
+ await mockApi(page,{price:10000,eventDetails:{visualExperience:{enabled:true,intro:true,logo:'/favicon.svg'}}})
+ await reviewedLegal(page)
+ await program(page,{profile:djProfile})
+ const secondId='30000000-0000-4000-8000-000000000002'
+ const referral='90000000-0000-4000-8000-000000000041'
+ const standard={active:true,event_published:true,registered:true,commission_mode:'percent',commission_value:1000,tickets:0,sales_cents:0,commission_cents:0,orders:[]}
+ const first={...standard,id:'first-membership',event_id:eventId,event_title:'Réveillon de teste',event_slug:'reveillon-exclusive-2027',referral_secret:referral}
+ const second={...standard,id:'second-membership',event_id:secondId,event_title:'Festa de teste',event_slug:'segunda-festa',referral_secret:'90000000-0000-4000-8000-000000000042'}
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
+  expect(route.request().postDataJSON()).toEqual({action:'mine',payload:{}})
+  return route.fulfill({json:[first,second]})
+ })
+ await login(page,'cliente','/promotores?event=segunda-festa')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ const sales=page.getByRole('region',{name:'Vendas de ingressos por evento'})
+ const selector=sales.getByLabel('Selecione o evento')
+ await expect(selector).toHaveValue(secondId)
+ await expect(sales.getByLabel('Link de venda de ingressos')).toHaveValue(/\/evento\/segunda-festa\?ep=/)
+ await selector.selectOption(eventId)
+ await sales.getByRole('button',{name:'Copiar link de vendas'}).click()
+ const link=new URL(await page.evaluate(()=>navigator.clipboard.readText()))
+ expect(link.pathname).toBe('/evento/reveillon-exclusive-2027')
+ expect(link.searchParams.get('ep')).toBe(referral)
+ expect(link.hash).toBe('#ingressos')
+
+ Object.assign(first,{tickets:2,sales_cents:20000,commission_cents:2000})
+ await page.clock.fastForward(60_100)
+ await expect(sales.locator('.event-sales-figures span').filter({hasText:'Comissão apurada'})).toContainText(/R\$\s*20,00/)
+ await expect(selector).toHaveValue(eventId)
+
+ await page.goto(link.href)
+ await expect(page.locator('.ticket-option').first()).toBeInViewport()
+ await expect(page.locator('.ix-cinematic-intro')).toHaveCount(0)
+ await page.locator('.ticket-option').first().click()
+ await page.getByRole('button',{name:/Continuar para checkout/}).click()
+ await expect(page).toHaveURL(url=>url.pathname==='/checkout'&&url.searchParams.get('ep')===referral)
+})
+
+test('event-only promoter sees the linked event automatically with past earnings and no inactive sales link',async({page})=>{
+ await mockApi(page)
+ await reviewedLegal(page)
+ await program(page)
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>route.fulfill({json:[{
+  id:'inactive-membership',event_id:eventId,event_title:'Evento de teste',event_slug:'reveillon-exclusive-2027',active:false,
+  commission_mode:'fixed',commission_value:800,tickets:1,sales_cents:9000,commission_cents:800,orders:[],
+ }]}))
+ await login(page,'cliente','/promotores?event=evento-de-outra-conta')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ const sales=page.getByRole('region',{name:'Vendas de ingressos por evento'})
+ await expect(sales.getByLabel('Selecione o evento')).toHaveValue(eventId)
+ await expect(sales.getByText(/Link indisponível/)).toBeVisible()
+ await expect(sales.getByRole('button',{name:'Copiar link de vendas'})).toHaveCount(0)
+ await expect(sales.locator('.event-sales-figures span').filter({hasText:'Comissão apurada'})).toContainText(/R\$\s*8,00/)
+})

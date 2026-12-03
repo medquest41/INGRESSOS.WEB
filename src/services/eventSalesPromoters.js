@@ -8,6 +8,9 @@ export function getEventSalesReferral(searchParams){
  const secret=searchParams.get('ep')||''
  return referralPattern.test(secret)?secret:''
 }
+export function isEventSalesLanding(hash,searchParams){
+ return hash==='#ingressos'&&Boolean(getEventSalesReferral(searchParams))
+}
 export function eventSalesLink(slugOrId,referralSecret){
  if(!slugOrId||!referralPattern.test(referralSecret))return ''
  const url=new URL(`/evento/${encodeURIComponent(slugOrId)}`,window.location.origin)

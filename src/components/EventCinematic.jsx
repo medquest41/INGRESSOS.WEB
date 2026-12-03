@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import EventAmbient from './EventAmbient'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { useLocation, useParams, useSearchParams } from 'react-router-dom'
+import { isEventSalesLanding } from '../services/eventSalesPromoters'
 import { useEventStore } from '../store/EventStore'
 import { useAuth } from '../store/AuthStore'
 import { canManage } from '../utils/commerce'
@@ -70,7 +71,9 @@ export function CinematicIntro({ event, visual, onFinish }) {
 
 export default function EventCinematic({ children }) {
   const { eventKey } = useParams()
+  const { hash } = useLocation()
   const [searchParams] = useSearchParams()
+  const salesLanding = isEventSalesLanding(hash, searchParams)
   const { events } = useEventStore()
   const { currentUser } = useAuth()
   const event = useMemo(() => events.find(item => matchesEventRoute(item, eventKey)), [events, eventKey])
@@ -85,7 +88,7 @@ export default function EventCinematic({ children }) {
   }, [eventKey, event])
 
   useEffect(() => {
-    if (!allowed || !visual.enabled || !visual.intro || !visual.logo || reducedMotion) return
+    if (!allowed || !visual.enabled || !visual.intro || !visual.logo || reducedMotion || salesLanding) return
     const key = `ix-cinematic-seen:${event.id}:${visual.logo}`
     let seen = false
     try { seen = sessionStorage.getItem(key) === '1' } catch { /* storage indisponível */ }
@@ -94,13 +97,13 @@ export default function EventCinematic({ children }) {
       setShowIntro(true)
       try { sessionStorage.setItem(key, '1') } catch { /* storage indisponível */ }
     }
-  }, [allowed, event?.id, visual.enabled, visual.intro, visual.logo, reducedMotion, searchParams])
+  }, [allowed, event?.id, visual.enabled, visual.intro, visual.logo, reducedMotion, searchParams, salesLanding])
 
   return <div className={visual.enabled && allowed ? 'ix-event-universe-enabled' : ''} style={{ '--ix-accent': visual.primary }}>
     {children}
     {allowed && visual.enabled && visual.medallions && targets.page && createPortal(<EventAmbient event={event} visual={visual} />, targets.page)}
     {allowed && visual.enabled && visual.medallions && !reducedMotion && targets.ticket && createPortal(<EventMedallions event={event} visual={visual} placement="ticket" />, targets.ticket)}
-    {allowed && visual.enabled && showIntro && <CinematicIntro event={event} visual={visual} onFinish={() => setShowIntro(false)} />}
+    {allowed && visual.enabled && showIntro && !salesLanding && <CinematicIntro event={event} visual={visual} onFinish={() => setShowIntro(false)} />}
   </div>
 }
 

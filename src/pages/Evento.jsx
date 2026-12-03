@@ -11,8 +11,8 @@ import {publicTicketOptions,ticketHighlightLabel,isNumberedUnit} from '../utils/
 import './TicketHighlights.css'
 import EventSeating from '../components/EventSeating'
 import { eventContactPhone } from '../utils/eventContact'
-import { useMemo, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   ArrowRight,
@@ -43,7 +43,7 @@ import { getEventPublicPath, matchesEventRoute } from '../utils/eventSlug'
 import { useAuth } from '../store/AuthStore'
 import { canManage } from '../utils/commerce'
 import {trackMeta} from '../services/metaPixel.js'
-import {getEventSalesReferral} from '../services/eventSalesPromoters'
+import {getEventSalesReferral,isEventSalesLanding} from '../services/eventSalesPromoters'
 import {trackTicketChoice} from '../utils/metaFunnel.js'
 import useMetaFunnelView from '../hooks/useMetaFunnelView.js'
 
@@ -52,6 +52,7 @@ const brl = (v) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL
 export default function Evento() {
   const routeParams = useParams()
   const eventKey = routeParams.eventKey ?? routeParams.id ?? routeParams.slug ?? ''
+  const {hash,key:locationKey}=useLocation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { events, getRemaining, isLocalDemo, refresh } = useEventStore()
@@ -73,6 +74,12 @@ export default function Evento() {
   const preview = searchParams.get('preview') === '1' && canManage(currentUser, event)
   const trackVisit=!isLocalDemo&&!preview&&event?.published&&!event.archived
   useMetaFunnelView('ViewContent',trackVisit?event.id:null)
+  const salesLanding=isEventSalesLanding(hash,searchParams)
+  const salesEventId=salesLanding&&event?.published&&!event.archived?event.id:null
+  const ticketSection=useRef(null)
+  useLayoutEffect(()=>{
+    if(salesEventId)ticketSection.current?.scrollIntoView({block:'start',behavior:'instant'})
+  },[salesEventId,locationKey])
 
   if (!event || ((!event.published || event.archived) && !preview)) {
     return (
@@ -177,7 +184,7 @@ export default function Evento() {
         <AttractionList value={event.attractions} allowDemo={isLocalDemo}/>
         <EventSeating initialCategory={seatingCategory} openRequest={seatingRequest} event={event} getRemaining={getRemaining} onSelect={choose} onBuy={checkout} selectedId={selectedTicket?.id} local={isLocalDemo}/>
 
-        <section className="ticket-section" id="ingressos">
+        <section className="ticket-section" id="ingressos" ref={ticketSection}>
           <div className="ticket-section-title">
             <div><span className="section-kicker">ESCOLHA SUA EXPERIÊNCIA</span><h2>Ingressos disponíveis.</h2></div>
             <div className="ticket-security"><ShieldCheck size={19} /><span>Compra segura<small>Ingresso digital protegido</small></span></div>
