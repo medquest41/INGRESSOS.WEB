@@ -4,8 +4,33 @@ import { Link } from 'react-router-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import { CreditCard, QrCode, Copy } from 'lucide-react'
 import { getPaymentOrder, payInline, pollPayment, startCardCheckout, cancelPaymentOrder } from '../services/inlinePayment'
+import {readMarketingConsent,trackMeta} from '../services/metaPixel.js'
+import {rememberMetaPurchase} from '../services/metaPurchase.js'
+import {metaTicketParams} from '../utils/metaFunnel.js'
 import './InlinePayment.css'
 const brl=v=>Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
+
+function trackIssuedPix(order,result) {
+  if (!result.qrCode || !['pending','in_process'].includes(result.status) || !readMarketingConsent()) return
+  const params=metaTicketParams(order.ticketId,order.total,order.quantity)
+  if (!params) return
+  const key='ingressos_meta_pix_info:'+order.id
+  try { if (sessionStorage.getItem(key)==='1') return } catch { /* Cookie storage is optional. */ }
+  if (trackMeta('AddPaymentInfo',params)) {
+    try { sessionStorage.setItem(key,'1') } catch { /* Continue without cross-navigation deduplication. */ }
+  }
+}
+
+function submitPayment(orderId,order,method) {
+  const payable=order?.id===orderId&&order.status==='pending'&&order.total>0&&Date.parse(order.expiresAt)>Date.now()
+  if (payable) rememberMetaPurchase(orderId)
+  if (method==='card') return startCardCheckout(orderId)
+  const checkoutUrl=window.location.href
+  return payInline(orderId,'pix').then(result=>{
+    if (payable&&window.location.href===checkoutUrl) trackIssuedPix(order,result)
+    return result
+  })
+}
 
 export default function InlinePayment({orderId,initialMethod='pix',onConfirmed,onOrder,onCancelled,autoStart=false,popup=false,cardEnabled=false}){
   const [order,setOrder]=useState(null),[method,setMethod]=useState(initialMethod),[result,setResult]=useState(null)
@@ -31,7 +56,7 @@ export default function InlinePayment({orderId,initialMethod='pix',onConfirmed,o
         const valid=info.expiresAt&&new Date(info.expiresAt).getTime()>Date.now()
         const create=autoStart&&valid&&(initialMethod==='pix'||cardEnabled&&initialMethod==='card')
         if(create)setBusy(true)
-        if(create&&!creation.current)creation.current=initialMethod==='card'?startCardCheckout(orderId):payInline(orderId,'pix')
+        if(create&&!creation.current)creation.current=submitPayment(orderId,info,initialMethod)
         const request=create?creation.current:pollPayment(orderId)
         request.then(data=>{if(active)accept(data)}).catch(err=>{if(active)setError(err.message)}).finally(()=>{if(active)setBusy(false)})
       }
@@ -64,7 +89,7 @@ export default function InlinePayment({orderId,initialMethod='pix',onConfirmed,o
   async function generatePix(){
     if(busy)return
     setBusy(true);setError('')
-    try{accept(await payInline(orderId,'pix'))}catch(err){setError(err.message)}finally{setBusy(false)}
+    try{accept(await submitPayment(orderId,order,'pix'))}catch(err){setError(err.message)}finally{setBusy(false)}
   }
   async function cancelReservation(){
     if(busy)return
@@ -89,7 +114,7 @@ export default function InlinePayment({orderId,initialMethod='pix',onConfirmed,o
         {method==='pix'&&(!locked||result?.status==='creating')&&seconds>0&&<button type="button" className="checkout-button" disabled={busy} onClick={generatePix}>{busy?'Gerando Pix…':autoStart?'Tentar gerar Pix novamente':result?.status==='creating'?'Retomar geração do Pix':'Gerar QR Code Pix'}</button>}
                         {(waiting || order.status==='pending')&&<><p role="status">{result?.status==='confirming'?'Pagamento recebido. Aguardando confirmação do pedido.':error?'Não foi possível confirmar o pagamento agora. Se você já pagou, não pague novamente. Continuaremos consultando este pedido.':'Aguardando pagamento. A confirmação será atualizada automaticamente.'}</p><button type="button" className="ghost-btn" onClick={()=>{void check()}}>Verificar pagamento</button></>}
       </>}
-      {method==='card'&&cardEnabled&&!locked&&seconds>0&&<button type="button" className="checkout-button" disabled={busy} onClick={async()=>{if(busy)return;setBusy(true);setError('');try{const data=await startCardCheckout(orderId);if(data.status==='approved')accept(data)}catch(err){setError(err.message)}finally{setBusy(false)}}}>{busy?'Abrindo Mercado Pago…':'Continuar com Mercado Pago · '+brl(order.total)}</button>}{!cardEnabled&&<p>Cartão ainda indisponível. Use Pix.</p>}{order.status==='pending'&&!['approved','cancelled','refunded','charged_back','review'].includes(result?.status)&&<div>{cancelPrompt?<><p>Cancelar este pedido? O código de pagamento deixará de ser válido. Pagamentos aprovados não são estornados por este botão.</p><button type="button" className="ghost-btn" disabled={busy} onClick={cancelReservation}>Confirmar cancelamento</button><button type="button" className="ghost-btn" disabled={busy} onClick={()=>setCancelPrompt(false)}>Manter pedido</button></>:<button type="button" className="ghost-btn" disabled={busy} onClick={()=>setCancelPrompt(true)}>Cancelar pedido</button>}</div>}<Link to="/ingressos">Ver meus pedidos e ingressos</Link>
+      {method==='card'&&cardEnabled&&!locked&&seconds>0&&<button type="button" className="checkout-button" disabled={busy} onClick={async()=>{if(busy)return;setBusy(true);setError('');try{const data=await submitPayment(orderId,order,'card');if(data.status==='approved')accept(data)}catch(err){setError(err.message)}finally{setBusy(false)}}}>{busy?'Abrindo Mercado Pago…':'Continuar com Mercado Pago · '+brl(order.total)}</button>}{!cardEnabled&&<p>Cartão ainda indisponível. Use Pix.</p>}{order.status==='pending'&&!['approved','cancelled','refunded','charged_back','review'].includes(result?.status)&&<div>{cancelPrompt?<><p>Cancelar este pedido? O código de pagamento deixará de ser válido. Pagamentos aprovados não são estornados por este botão.</p><button type="button" className="ghost-btn" disabled={busy} onClick={cancelReservation}>Confirmar cancelamento</button><button type="button" className="ghost-btn" disabled={busy} onClick={()=>setCancelPrompt(false)}>Manter pedido</button></>:<button type="button" className="ghost-btn" disabled={busy} onClick={()=>setCancelPrompt(true)}>Cancelar pedido</button>}</div>}<Link to="/ingressos">Ver meus pedidos e ingressos</Link>
     </>}
   </section>
   return popup?<>{!popupOpen&&<button type="button" className="checkout-button" onClick={()=>setPopupOpen(true)}>Abrir pagamento {method==='card'?'com cartão':'Pix'}</button>}<dialog ref={dialog} className="payment-popup" aria-labelledby="payment-popup-title" onCancel={()=>setPopupOpen(false)}>{content}</dialog></>:content

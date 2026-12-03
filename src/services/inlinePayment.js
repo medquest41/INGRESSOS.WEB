@@ -8,7 +8,7 @@ async function request(action,orderId){
  if(!data||typeof data.status!=='string')throw new Error('Resposta de pagamento inválida.')
  return data
 }
-export async function getPaymentOrder(id){const {data,error}=await supabase.from('orders').select('id,total_cents,status,expires_at').eq('id',id).single();if(error)throw new Error('Não foi possível carregar seu pedido.');return {id:data.id,total:data.total_cents/100,status:data.status,expiresAt:data.expires_at}}
+export async function getPaymentOrder(id){const {data,error}=await supabase.from('orders').select('id,ticket_type_id,quantity,total_cents,status,expires_at').eq('id',id).single();if(error)throw new Error('Não foi possível carregar seu pedido.');return {id:data.id,ticketId:data.ticket_type_id,quantity:data.quantity,total:data.total_cents/100,status:data.status,expiresAt:data.expires_at}}
 export const payInline=(id,method)=>method==='pix'?request('create_pix',id):Promise.reject(new Error('Cartão ainda indisponível. Use Pix.'))
 export const pollPayment=id=>request('status',id)
 

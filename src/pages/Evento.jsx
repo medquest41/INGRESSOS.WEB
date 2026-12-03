@@ -42,6 +42,9 @@ import { useEventStore } from '../store/EventStore'
 import { getEventPublicPath, matchesEventRoute } from '../utils/eventSlug'
 import { useAuth } from '../store/AuthStore'
 import { canManage } from '../utils/commerce'
+import {trackMeta} from '../services/metaPixel.js'
+import {trackTicketChoice} from '../utils/metaFunnel.js'
+import useMetaFunnelView from '../hooks/useMetaFunnelView.js'
 
 const brl = (v) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
@@ -67,6 +70,8 @@ export default function Evento() {
   const [seatingCategory,setSeatingCategory]=useState(null)
   const releaseNow=useTicketReleaseClock(event,refresh)
   const preview = searchParams.get('preview') === '1' && canManage(currentUser, event)
+  const trackVisit=!isLocalDemo&&!preview&&event?.published&&!event.archived
+  useMetaFunnelView('ViewContent',trackVisit?event.id:null)
 
   if (!event || ((!event.published || event.archived) && !preview)) {
     return (
@@ -83,8 +88,14 @@ export default function Evento() {
 
   function choose(ticket) {
     const category=requiredUnitCategory(event,ticket);if(category){setSeatingCategory(category.id);setSeatingRequest(n=>n+1);return}
+    if(trackVisit&&ticket.id!==selectedTicketId&&getRemaining(event,ticket)>0)trackTicketChoice(event,ticket)
     setSelectedTicketId(ticket.id)
     setQuantity(1)
+  }
+
+  function trackVipSelection(ticketId) {
+    const ticket=event.ticketTypes.find(option=>option.id===ticketId)
+    if(trackVisit&&ticket&&!requiredUnitCategory(event,ticket)&&getRemaining(event,ticket)>0)trackTicketChoice(event,ticket)
   }
 
   function checkout(chosen=selectedTicket) {
@@ -159,8 +170,8 @@ export default function Evento() {
           </aside>
         </section>
 
-        <section className="admin-panel"><h2>Esse rolê está ativo ✨</h2><Activity event={event} full/><p>Classificação: {event.ageRating||'Livre'}{event.requireDocument?' • Documento obrigatório na entrada':''}</p><p>{event.rules}</p><button className="primary-small" onClick={()=>{recordActivity(event.id,'share');shareLink(event.title,window.location.origin+getEventPublicPath(event))}}>Chamar amigos</button><Link className="ghost-btn" to={'/organizador/'+encodeURIComponent(event.organizerId)}>Mais deste organizador</Link>{eventContactPhone(event,organizations)&&<a className="primary-small" href={whatsappUrl(event.whatsappMessage||'Oi! Tenho interesse no evento '+event.title+'. Pode me ajudar?',eventContactPhone(event,organizations))} target="_blank" rel="noreferrer">Falar com o organizador no WhatsApp</a>}</section>
-        <VipPublic event={event}/>
+        <section className="admin-panel"><h2>Esse rolê está ativo ✨</h2><Activity event={event} full/><p>Classificação: {event.ageRating||'Livre'}{event.requireDocument?' • Documento obrigatório na entrada':''}</p><p>{event.rules}</p><button className="primary-small" onClick={()=>{recordActivity(event.id,'share');shareLink(event.title,window.location.origin+getEventPublicPath(event))}}>Chamar amigos</button><Link className="ghost-btn" to={'/organizador/'+encodeURIComponent(event.organizerId)}>Mais deste organizador</Link>{eventContactPhone(event,organizations)&&<a className="primary-small" onClick={()=>{if(trackVisit)trackMeta('Contact',{content_ids:[String(event.id)],content_type:'product'})}} href={whatsappUrl(event.whatsappMessage||'Oi! Tenho interesse no evento '+event.title+'. Pode me ajudar?',eventContactPhone(event,organizations))} target="_blank" rel="noreferrer">Falar com o organizador no WhatsApp</a>}</section>
+        <VipPublic event={event} onPaidSelection={trackVipSelection}/>
         <AttractionList value={event.attractions} allowDemo={isLocalDemo}/>
         <EventSeating initialCategory={seatingCategory} openRequest={seatingRequest} event={event} getRemaining={getRemaining} onSelect={choose} onBuy={checkout} selectedId={selectedTicket?.id} local={isLocalDemo}/>
 

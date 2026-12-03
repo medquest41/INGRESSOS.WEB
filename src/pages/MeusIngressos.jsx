@@ -11,6 +11,8 @@ import {canShowQR} from '../utils/experience'
 import {shareTicket,printTicket,printOrderTickets,printAllTickets} from '../services/ticketShare'
 import InlinePayment from '../components/InlinePayment'
 import {getPaymentCapabilities,cancelPaymentOrder} from '../services/inlinePayment'
+import { trackMetaPurchases } from '../services/metaPurchase.js'
+import { supabase } from '../lib/supabase'
 import { useEventStore } from '../store/EventStore'
 import { useAuth } from '../store/AuthStore'
 import { ownsOrder, approved } from '../utils/commerce'
@@ -53,6 +55,16 @@ export default function MeusIngressos() {
     finally{setRemoving(null)}
   }
   useEffect(()=>{if(isLocalDemo)return;let active=true;getPaymentCapabilities().then(data=>{if(active)setCardEnabled(data.cardEnabled===true)});return()=>{active=false}},[isLocalDemo])
+  useEffect(() => {
+    if (isLocalDemo || !supabase) return
+    const reportPurchases = () => trackMetaPurchases(orders, currentUser.id, async () => {
+      const { data, error } = await supabase.auth.getSession()
+      return error ? null : data.session?.access_token
+    })
+    reportPurchases()
+    window.addEventListener('focus', reportPurchases)
+    return () => window.removeEventListener('focus', reportPurchases)
+  }, [isLocalDemo, orders, currentUser.id])
   const mine = allMine.filter(order=>!hiddenIds.includes(order.id)||!canHideUnpaidOrder(order))
   const groups = [...new Set(mine.map(order=>order.eventId))].map(id=>({id,title:mine.find(order=>order.eventId===id)?.eventTitle,orders:mine.filter(order=>order.eventId===id)}))
   const selected = groups.filter(group=>!eventId || String(group.id)===eventId)

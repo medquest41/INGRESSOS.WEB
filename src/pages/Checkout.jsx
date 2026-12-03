@@ -14,6 +14,9 @@ import { useAuth } from '../store/AuthStore'
 import { getEventPublicPath } from '../utils/eventSlug'
 import InlinePayment from '../components/InlinePayment'
 import { getPaymentCapabilities } from '../services/inlinePayment'
+import {rememberMetaPurchase} from '../services/metaPurchase.js'
+import {trackTicketChoice} from '../utils/metaFunnel.js'
+import useMetaFunnelView from '../hooks/useMetaFunnelView.js'
 
 const brl = value => Number(value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 export default function Checkout() {
@@ -88,12 +91,27 @@ export default function Checkout() {
   useEffect(()=>{
     if(isLocalDemo||!quoteTicketId||!currentUser||soldInPerson)return
     let active=true;setQuoteBusy(true);setServerQuote(null);setServerError('')
-    const timer=setTimeout(()=>{quoteRemote(quoteTicketId,quantity,coupon).then(q=>{if(active)setServerQuote(q)}).catch(err=>{if(active)setServerError(err.message)}).finally(()=>{if(active)setQuoteBusy(false)})},300)
+    const timer=setTimeout(()=>{quoteRemote(quoteTicketId,quantity,coupon).then(q=>{if(active)setServerQuote({quote:q,checkoutTarget,quantity,coupon})}).catch(err=>{if(active)setServerError(err.message)}).finally(()=>{if(active)setQuoteBusy(false)})},300)
     return()=>{active=false;clearTimeout(timer)}
-  },[isLocalDemo,quoteTicketId,quantity,coupon,quoteRemote,currentUser,soldInPerson])
+  },[isLocalDemo,quoteTicketId,quantity,coupon,quoteRemote,currentUser,soldInPerson,checkoutTarget])
   let totals, quoteError = ''
   try { totals = getQuote(event, ticket, quantity, coupon) } catch (err) { quoteError = err.message }
-  if(!isLocalDemo){totals=reservedTotals||serverQuote;quoteError=serverError}
+  const catalogTotal=totals?.total
+  const verifiedQuote=serverQuote?.checkoutTarget===checkoutTarget&&serverQuote.quantity===quantity&&serverQuote.coupon===coupon?serverQuote.quote:null
+  if(!isLocalDemo){totals=reservedTotals||serverQuote?.quote;quoteError=serverError}
+  const neededCategory=requiredUnitCategory(event,ticket)
+  const measureCheckout=!isLocalDemo&&!hasReservation&&!neededCategory&&!soldInPerson&&event?.published&&!event.archived&&ticket?.active!==false&&!ticket?.retiredForSales
+  const checkoutValue=currentUser?loadedDraftKey===draftKey?verifiedQuote?.total:undefined:catalogTotal
+  useMetaFunnelView('InitiateCheckout',measureCheckout?ticket?.id:null,checkoutValue,quantity)
+
+  function chooseCheckoutUnit(chosen) {
+    if(!isLocalDemo&&getRemaining(event,chosen)>0)trackTicketChoice(event,chosen)
+    const next=new URLSearchParams(params)
+    next.set('ticket',chosen.id)
+    next.set('q','1')
+    navigate('/checkout?'+next.toString(),{replace:true})
+  }
+
   async function finish(e) {
     e.preventDefault()
     if (pending.current || !totals || soldInPerson || requiredUnitCategory(event,ticket)) return
@@ -102,14 +120,17 @@ export default function Checkout() {
       if(participantCount>1&&!participantsSaved){resumePayment.current=true;setParticipantsOpen(true);return}
       const holders=validateParticipants(event,participantCount,buyer,Array.from({length:participantCount},(_,i)=>participants[i]||(i===0?buyer:{})),participantCount===1?'same':participantMode,ageConfirmed);
       const order = reservedOrder.current || await placeOrder({ eventId: event.id, ticketId: ticket.id, quantity, buyer: {...buyer,participants:holders,participantMode:participantCount===1?'same':participantMode,ageConfirmed,vipListId:params.get('vip')||null}, method, outcome, coupon, campaign: params.get('campaign') || '', source: /^[a-fA-F0-9-]{36}$/.test(params.get('ep')||'')?'event-promoter:'+params.get('ep'):params.get('ref') || params.get('utm_source') || 'direto', idempotencyKey: idempotencyKey.current })
-      if (!isLocalDemo && totals.total > 0) { setReservedTotals(totals); reservedOrder.current = order; setHasReservation(true); setReservationId(order); return }
+      if (!isLocalDemo && totals.total > 0) {
+        rememberMetaPurchase(order)
+        setReservedTotals(totals); reservedOrder.current = order; setHasReservation(true); setReservationId(order)
+        return
+      }
       try{if(draftKey)localStorage.removeItem(draftKey)}catch{/* optional storage */}
       navigate('/ingressos', { replace: true, state: { approved: true, approvedOrderId: typeof order === 'string'?order:order.id } })
     } catch (err) { setError(err.message) } finally { pending.current = false; setBusy(false) }
   }
   if(soldInPerson&&event.published&&!event.archived)return <main className="empty-page"><h1>{ticket.name} já foi vendido presencialmente.</h1><Link to={getEventPublicPath(event)+'#ingressos'}>Ver outras opções do evento</Link></main>
-  const neededCategory=requiredUnitCategory(event,ticket)
-  if(neededCategory&&!hasReservation)return <main className="checkout-wrap"><section><Link to={getEventPublicPath(event)}>← Voltar ao evento</Link><h1>Escolha o número da sua unidade</h1><p>Antes de preencher seus dados, selecione qual {neededCategory.prefix||neededCategory.name} deseja comprar. Nenhum pagamento foi iniciado.</p><EventSeating event={event} openRequest={1} initialCategory={neededCategory.id} getRemaining={getRemaining} local={isLocalDemo} onBuy={chosen=>{const next=new URLSearchParams(params);next.set('ticket',chosen.id);next.set('q','1');navigate('/checkout?'+next.toString(),{replace:true})}}/></section></main>
+  if(neededCategory&&!hasReservation)return <main className="checkout-wrap"><section><Link to={getEventPublicPath(event)}>← Voltar ao evento</Link><h1>Escolha o número da sua unidade</h1><p>Antes de preencher seus dados, selecione qual {neededCategory.prefix||neededCategory.name} deseja comprar. Nenhum pagamento foi iniciado.</p><EventSeating event={event} openRequest={1} initialCategory={neededCategory.id} getRemaining={getRemaining} local={isLocalDemo} onBuy={chooseCheckoutUnit}/></section></main>
   if(!currentUser)return <main className="auth-wrap"><section className="auth-card"><h1>Como você quer comprar?</h1><p>Continue sem senha ou use sua conta da Ingressos Experiences.</p><p>Na compra rápida, volte a Meus ingressos neste mesmo navegador. Salve o PDF após a confirmação. Para recuperar em outro aparelho, use uma conta com o e-mail da compra confirmado.</p>{error&&<p role="alert">{error}</p>}<button className="checkout-button" disabled={busy} onClick={async()=>{setBusy(true);try{await startGuest()}catch(err){setError(err.message)}finally{setBusy(false)}}}>Compra rápida sem conta</button><Link to={'/login?returnTo='+encodeURIComponent(window.location.pathname+window.location.search)}>Entrar / Criar conta</Link></section></main>
   if (!event?.published || event.archived || !ticket) return <div className="empty-page"><h1>Ingresso indisponível.</h1><Link to="/eventos">Ver eventos</Link></div>
   return <div className="checkout-page"><header className="simple-header"><Link to={getEventPublicPath(event)} className="event-back"><ArrowLeft size={18}/>Voltar</Link><Brand/><Link to={currentUser.guest?'/login?returnTo='+encodeURIComponent(window.location.pathname+window.location.search):'/eventos'}>{currentUser.guest?'Entrar / Criar conta':'Minha conta'}</Link></header><main className="checkout-wrap"><section><span className="section-kicker">CHECKOUT</span><h1>Finalize sua experiência.</h1><CheckoutSeating event={event} ticket={ticket} getRemaining={getRemaining} local={isLocalDemo} locked={hasReservation}/><form ref={buyerForm} className="buyer-form" onSubmit={finish}><h3>Dados do comprador</h3><p>Se sair, seus dados ficam salvos neste navegador por até 24 horas.</p>{!hasReservation&&<button type="button" className="ghost-btn" disabled={busy} onClick={clearDraft}>Limpar dados preenchidos</button>}<div className="form-grid">
