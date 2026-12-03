@@ -8,7 +8,10 @@ create function auth.uid() returns uuid language sql stable as $$select nullif(c
 create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,is_anonymous boolean default false);
 create table profiles(id uuid primary key,role text,active boolean,organization_id uuid);
 create table events(id uuid primary key,organization_id uuid,title text,slug text,published boolean not null default true,archived boolean default false);
-create table orders(id uuid primary key,user_id uuid,event_id uuid references events(id),source text,status text,quantity integer,subtotal_cents bigint,discount_cents bigint default 0,payment_review boolean default false,created_at timestamptz default now());`)
+create table orders(id uuid primary key,user_id uuid,event_id uuid references events(id),source text,status text,quantity integer,subtotal_cents bigint,discount_cents bigint default 0,payment_review boolean default false,created_at timestamptz default now(),total_cents integer,payment_id text,test_archived_at timestamptz);
+create table payments(order_id uuid references orders(id),provider text,provider_id text unique,status text,amount_cents integer,currency text);
+create table refunds(order_id uuid references orders(id),amount_cents integer,status text);
+create table order_status_history(order_id uuid references orders(id),to_status text,created_at timestamptz);`)
 await db.exec(await readFile(new URL('../supabase/migrations/024_event_sales_promoters.sql',import.meta.url),'utf8'))
 const owner='10000000-0000-4000-8000-000000000001',bruno='10000000-0000-4000-8000-000000000002',buyer='10000000-0000-4000-8000-000000000003',event='20000000-0000-4000-8000-000000000001',other='20000000-0000-4000-8000-000000000002',org='30000000-0000-4000-8000-000000000001'
 const platformOwner='10000000-0000-4000-8000-000000000004',otherAdmin='10000000-0000-4000-8000-000000000005'
@@ -112,4 +115,70 @@ for(const [published,archived] of [[false,false],[true,true]]){
 await identity('', 'anon');await assert.rejects(()=>db.query('select * from event_sales_promoters'),/permission denied/);await assert.rejects(()=>rpc('mine'),/permission denied/)
 await assert.rejects(()=>rpc('by_promoter',{userId:bruno}),/permission denied/)
 assert.ok((await db.query('select event_sales_invite_info($1) as info',[fixed.invite])).rows[0].info)
-await db.close();console.log('PASS: SQL installation, owner isolation, consent, event attribution, commissions, restricted sales links and owner-only promoter lookup.')
+
+await db.exec('reset role')
+const tierMigration=await readFile(new URL('../supabase/migrations/033_event_sales_commission_tiers.sql',import.meta.url),'utf8')
+await db.exec(tierMigration)
+await db.exec(tierMigration)
+const tierEvent='20000000-0000-4000-8000-000000000003'
+await db.query(`insert into events(id,organization_id,title,slug) values($1,$2,'Evento por metas','evento-metas')`,[tierEvent,org])
+const terms={mode:'percent',value:1000,tiers:[{units:2,rateBps:1500},{units:5,rateBps:2000}],strategy:'progressive'}
+const config={eventId:tierEvent,name:'Bruno metas',mode:terms.mode,value:terms.value,tiers:terms.tiers}
+await identity(buyer)
+await assert.rejects(()=>rpc('create_tiered',config),/permissao/)
+await identity(owner)
+for(const invalid of [
+ {...config,mode:'fixed'},
+ {...config,tiers:[{units:2,rateBps:1000}]},
+ {...config,tiers:[{units:5,rateBps:1500},{units:2,rateBps:2000}]},
+ {...config,tiers:[{units:2.5,rateBps:1500}]},
+ {...config,tiers:[{units:200,rateBps:10001}]},
+]) await assert.rejects(()=>rpc('create_tiered',invalid),/comissão|faixas|percentual/)
+
+const tierInvite=await rpc('create_tiered',config)
+await identity('','anon')
+const tierInfo=(await db.query('select event_sales_invite_info($1) as info',[tierInvite.invite])).rows[0].info
+assert.deepEqual(tierInfo.acceptanceTerms,terms)
+await assert.rejects(()=>db.query('select public.event_sales_promoters_api_v032($1,$2)', ['mine','{}']),/permission denied/)
+await identity(bruno)
+await assert.rejects(()=>rpc('join',{secret:tierInvite.invite,accepted:true}),/confira as faixas/)
+await assert.rejects(()=>rpc('join',{secret:tierInvite.invite,accepted:true,acceptanceTerms:{...terms,value:500}}),/confira as faixas/)
+await rpc('join',{secret:tierInvite.invite,accepted:true,acceptanceTerms:terms})
+const tierReferral=(await rpc('mine')).find(row=>row.id===tierInvite.id).referral_secret
+const [tierFirst,tierLater,unverified]=[101,102,103].map(n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0'))
+
+async function tierOrder({id,provider,subtotal,discount,total,createdAt,confirmedAt}) {
+ await db.exec('reset role')
+ await db.query(`insert into orders(id,event_id,user_id,source,status,quantity,subtotal_cents,discount_cents,total_cents,created_at,payment_id) values($1,$2,$3,$4,'approved',3,$5,$6,$7,$8,$9)`,[id,tierEvent,buyer,'event-promoter:'+tierReferral,subtotal,discount,total,createdAt,provider])
+ await db.query(`insert into order_status_history values($1,'approved',$2)`,[id,confirmedAt])
+ if(provider)await db.query(`insert into payments values($1,'mercadopago',$2,'approved',$3,'BRL')`,[id,provider,total])
+}
+
+await tierOrder({id:tierLater,provider:'202',subtotal:13000,discount:1000,total:13200,createdAt:'2026-11-30T11:00:00Z',confirmedAt:'2026-11-30T11:10:00Z'})
+await tierOrder({id:tierFirst,provider:'201',subtotal:10001,discount:500,total:10451,createdAt:'2026-11-30T11:02:00Z',confirmedAt:'2026-11-30T11:04:00Z'})
+await tierOrder({id:unverified,provider:null,subtotal:60000,discount:0,total:66000,createdAt:'2026-11-30T10:58:00Z',confirmedAt:'2026-11-30T11:03:00Z'})
+
+await identity(bruno)
+let tierRow=(await rpc('mine')).find(row=>row.id===tierInvite.id)
+assert.equal(tierRow.tickets,6)
+assert.equal(tierRow.sales_cents,21501)
+assert.equal(tierRow.commission_cents,3467)
+assert.deepEqual(tierRow.commission_tiers,terms.tiers)
+assert.equal(tierRow.orders.find(order=>order.id===tierFirst).commissionCents,1267)
+assert.equal(tierRow.orders.find(order=>order.id===tierLater).commissionCents,2200)
+assert.equal(tierRow.orders.find(order=>order.id===unverified).commissionCents,0)
+assert.equal((await rpc('mine')).find(row=>row.id===fixed.id).commission_cents,4000)
+await identity(owner)
+assert.equal((await rpc('list',{eventId:tierEvent}))[0].commission_cents,3467)
+await identity(platformOwner)
+assert.equal((await rpc('by_promoter',{userId:bruno})).find(row=>row.id===tierInvite.id).commission_cents,3467)
+
+await db.exec('reset role')
+await db.query(`insert into refunds values($1,10451,'approved')`,[tierFirst])
+await identity(bruno)
+tierRow=(await rpc('mine')).find(row=>row.id===tierInvite.id)
+assert.equal(tierRow.tickets,3)
+assert.equal(tierRow.commission_cents,1600)
+assert.equal(tierRow.orders.find(order=>order.id===tierFirst).commissionCents,0)
+
+await db.close();console.log('PASS: SQL authorization, sales attribution, flat commissions, and progressive tier boundaries, confirmations and reversals.')

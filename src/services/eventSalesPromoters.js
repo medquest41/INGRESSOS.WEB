@@ -19,4 +19,4 @@ export function eventSalesLink(slugOrId,referralSecret){
  return url.href
 }
 export const eventSalesMoney=cents=>(Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
-export const commissionLabel=row=>row.commission_mode==='percent'?(row.commission_value/100).toLocaleString('pt-BR')+'% sobre ingressos, sem taxa da plataforma':eventSalesMoney(row.commission_value)+' por ingresso'
+export const commissionLabel=row=>row.commission_mode==='percent'?(row.commission_value/100).toLocaleString('pt-BR')+(row.commission_tiers?.length?'% de comissão inicial sobre ingressos, sem taxa da plataforma':'% sobre ingressos, sem taxa da plataforma'):eventSalesMoney(row.commission_value)+' por ingresso'

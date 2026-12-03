@@ -290,3 +290,74 @@ test('event-only promoter sees the linked event automatically with past earnings
  await expect(sales.getByRole('button',{name:'Copiar link de vendas'})).toHaveCount(0)
  await expect(sales.locator('.event-sales-figures span').filter({hasText:'Comissão apurada'})).toContainText(/R\$\s*8,00/)
 })
+
+test('organizer adds custom progressive commission tiers with no preset values',async({page})=>{
+ await mockApi(page,{role:'admin',owner:true})
+ await reviewedLegal(page)
+ await program(page)
+ const calls=[]
+ const invite='90000000-0000-4000-8000-000000000051'
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
+  const request=route.request().postDataJSON()
+  if(request.action==='list')return route.fulfill({json:[]})
+  calls.push(request)
+  return route.fulfill({json:{invite}})
+ })
+ await login(page,'admin','/admin/evento/'+eventId+'/event_promoters')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ const add=page.getByRole('button',{name:'+ Adicionar faixa',exact:true})
+ await expect(page.getByRole('group',{name:'Faixa 1',exact:true})).toHaveCount(0)
+ await page.getByLabel('Nome do promotor',{exact:true}).fill('Bruno')
+ await page.getByLabel('Comissão (%)',{exact:true}).fill('7,5')
+ for(const [index,units,rate] of [[1,'10','12,5'],[2,'20','20'],[3,'200','45']]){
+  await add.click()
+  const tier=page.getByRole('group',{name:`Faixa ${index}`,exact:true})
+  await expect(tier.getByLabel('A partir de (unidades)')).toHaveValue('')
+  await expect(tier.getByLabel('Comissão da faixa (%)')).toHaveValue('')
+  await tier.getByLabel('A partir de (unidades)').fill(units)
+  await tier.getByLabel('Comissão da faixa (%)').fill(rate)
+ }
+ const second=page.getByRole('group',{name:'Faixa 2',exact:true})
+ await second.getByLabel('Comissão da faixa (%)').fill('10')
+ const submit=page.getByRole('button',{name:'Gerar convite do promotor'})
+ await submit.click()
+ await expect(page.getByRole('alert').filter({hasText:/porcentagem da faixa 2/})).toBeVisible()
+ expect(calls).toHaveLength(0)
+ await second.getByLabel('Comissão da faixa (%)').fill('20')
+ await add.click()
+ await page.getByRole('button',{name:'Remover faixa 4'}).click()
+ await submit.click()
+ await expect(page.getByLabel('Convite para cadastrar o promotor')).toHaveValue(new RegExp(`/convite-divulgador/${invite}$`))
+ expect(calls).toEqual([{action:'create_tiered',payload:{eventId,name:'Bruno',mode:'percent',value:750,tiers:[{units:10,rateBps:1250},{units:20,rateBps:2000},{units:200,rateBps:4500}]}}])
+})
+
+test('event promoter reviews and accepts the exact progressive commission tiers',async({page})=>{
+ await mockApi(page)
+ await reviewedLegal(page)
+ await program(page)
+ const secret='90000000-0000-4000-8000-000000000061'
+ const tiers=[{units:30,rateBps:1500},{units:50,rateBps:2000}]
+ const acceptanceTerms={mode:'percent',value:1000,tiers,strategy:'progressive'}
+ let accepted=false
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_invite_info',route=>route.fulfill({json:{name:'Bruno',eventTitle:'Virada de teste',eventId,mode:'percent',value:1000,available:true,tiers,acceptanceTerms}}))
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
+  const request=route.request().postDataJSON()
+  if(request.action==='join'){
+   expect(request.payload).toEqual({secret,accepted:true,acceptanceTerms})
+   accepted=true
+   return route.fulfill({json:{ok:true}})
+  }
+  return route.fulfill({json:accepted?[{id:'joined',event_id:eventId,event_title:'Virada de teste',event_slug:'reveillon-exclusive-2027',active:true,commission_mode:'percent',commission_value:1000,commission_tiers:tiers,tickets:0,sales_cents:0,commission_cents:0,orders:[]}]:[]})
+ })
+
+ await login(page,'cliente','/convite-divulgador/'+secret)
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ await expect(page.getByText('15% a partir da 30ª unidade vendida',{exact:true})).toBeVisible()
+ await expect(page.getByText('20% a partir da 50ª unidade vendida',{exact:true})).toBeVisible()
+ const accept=page.getByRole('button',{name:'Aceitar convite e gerar meu link'})
+ await expect(accept).toBeDisabled()
+ await page.getByRole('checkbox',{name:/Li e aceito as condições/}).check()
+ await accept.click()
+ await expect(page.getByText('Você já está cadastrado neste evento. Seu painel aparece abaixo.')).toBeVisible()
+ expect(accepted).toBe(true)
+})
