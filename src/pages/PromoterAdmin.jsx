@@ -2,7 +2,10 @@ import {useEffect,useState} from 'react'
 import {Link} from 'react-router-dom'
 import {ShieldCheck,Users,Wallet,History} from 'lucide-react'
 import {PRIMARY_ADMIN_EMAIL,useAuth} from '../store/AuthStore'
+import {useEventStore} from '../store/EventStore'
 import {promoterRpc,promoterMoney,promoterPercent} from '../services/promoters'
+import {eventSales,eventSalesLink} from '../services/eventSalesPromoters'
+import {SalesFigures,SalesLink} from '../components/EventSalesPromoters'
 import './Promoters.css'
 export default function PromoterAdmin(){const {currentUser,loading}=useAuth();const owner=currentUser?.role==='admin'&&currentUser.email?.toLowerCase()===PRIMARY_ADMIN_EMAIL;const [data,setData]=useState(null),[target,setTarget]=useState(null),[page,setPage]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');async function load(){if(!owner)return;try{setData({...await promoterRpc('dashboard',{target,page}),targetKey:target,pageKey:page})}catch(e){setError(e.message)}}useEffect(()=>{let active=true;if(owner)promoterRpc('dashboard',{target,page}).then(d=>{if(active){setData({...d,targetKey:target,pageKey:page});setError('')}}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[owner,target,page]) // oxlint-disable-line react-hooks/exhaustive-deps
  async function action(name,args,success){setBusy(true);setError('');setMessage('');try{await promoterRpc(name,args);setMessage(success);await load()}catch(e){setError(e.message)}finally{setBusy(false)}}
@@ -11,6 +14,7 @@ export default function PromoterAdmin(){const {currentUser,loading}=useAuth();co
  return <main className="promoter-page promoter-admin"><Link to="/admin">← Administrador Geral</Link><header className="promoter-hero"><span className="promoter-kicker"><ShieldCheck/>ACESSO EXCLUSIVO</span><h1>Promotores e comissões.</h1><p>Aprovação, indicações, apuração e pagamentos manuais com histórico preservado.</p></header>{error&&<p role="alert" className="promoter-error">{error}</p>}{message&&<p role="status" className="promoter-success">{message}</p>}{!data||data.targetKey!==target||data.pageKey!==page?<p>Carregando painel...</p>:<>
  <CollapsibleCard title={ <><Users/>Promotores</> } defaultOpen>{target?<button onClick={()=>{setTarget(null);setPage(0)}}>← Voltar à lista</button>:data.promoters.length?<PromoterBalancesList rows={data.promoters} onManage={id=>{setTarget(id);setPage(0)}}/>:<p>Nenhum cadastro complementar recebido nesta página.</p>}</CollapsibleCard>
  {target&&data.profile&&<><CollapsibleCard title={ <>{data.profile.display_name}</> } defaultOpen><p>{data.profile.email} • {data.profile.phone} • {data.profile.status}</p><dl className="promoter-grid"><div><dt>Titular Pix</dt><dd>{data.profile.pix_holder}</dd></div><div><dt>Chave Pix ({data.profile.pix_kind})</dt><dd>{data.profile.pix_key}</dd></div></dl><p>Confira identidade, titularidade Pix, duplicidades e possíveis vínculos com organizações já existentes antes de aprovar.</p><ActionForm busy={busy} title="Decisão de aprovação" fields={[['decision','Decisão','select',['approved','rejected','suspended']],['reason','Justificativa','text']]} submit="Registrar decisão" onSubmit={v=>action('review',{target,...v},'Decisão registrada no histórico.')}/></CollapsibleCard>
+ <CollapsibleCard title={ <>Vendas de ingressos por link</> } defaultOpen><EventSalesForPromoter key={target} userId={target} /></CollapsibleCard>
  <CollapsibleCard title={ <>Organizadores indicados</> }>{data.referrals.map(r=><div className="promoter-list-row" key={r.organization_id}><strong>{r.name}</strong><small>{r.organization_id}</small></div>)}<h3>Eventos indicados</h3>{data.events.map(e=><details className="promoter-event" key={e.id}><summary><strong>{e.title}</strong><span>{e.commission_cents==null?'Aguardando apuração':'Comissão: '+promoterMoney(e.commission_cents)}</span></summary><p>{e.reconciled_at?`${e.ordinal}º elegível • ${promoterPercent(e.rate_bps)} • ${promoterMoney(e.commission_cents)}`:'Aguardando fechamento'}{e.needs_reconciliation?' • Alteração financeira: reconciliação obrigatória':''}</p>{!e.reconciled_at?<ActionForm busy={busy} title="Realização e apuração" fields={[['occurred_at','Data e hora efetiva de realização','datetime-local'],['evidence','Evidência da realização e extrato conciliado','text']]} submit="Fechar apuração e liberar comissão" check="Confirmo que o evento aconteceu e a taxa foi recebida e conciliada." onSubmit={v=>action('close_event',{target_event:e.id,...v,occurred_at:new Date(v.occurred_at).toISOString()},'Comissão calculada e registrada pelo servidor.')}/>:<ActionForm busy={busy} title="Reconciliação de estorno / alteração" fields={[['reason','Evidência da reconciliação','text']]} submit="Reconciliar e registrar ajuste" onSubmit={v=>action('reconcile_event',{target_event:e.id,...v},'Reconciliação concluída; lançamentos anteriores preservados.')}/>}<details><summary>Conferir taxa líquida em caso de estorno parcial / revisão</summary><p>Use somente após conferir o extrato do provedor. O valor não pode exceder as taxas recebidas verificadas. Este registro não altera pedidos, estornos ou pagamentos.</p><ActionForm busy={busy} title="Conciliação documental" fields={[['net_cents','Taxa líquida efetivamente recebida (centavos)','number'],['reference','Referência do extrato conciliado','text'],['reason','Evidência e memória de cálculo','text']]} submit="Registrar conferência documental" check="Conferi estornos, tarifas e receita efetivamente recebida no extrato." onSubmit={v=>action('resolve_financial_review',{target_event:e.id,...v,net_cents:Number(v.net_cents)},'Conferência registrada. Agora reconcilie ou feche a apuração.')}/></details><details><summary>Cancelar elegibilidade deste evento</summary><ActionForm busy={busy} title="Cancelamento no programa" fields={[['reason','Motivo e comprovação de cancelamento','text']]} submit="Registrar cancelamento de comissão" check="Confirmo o cancelamento da elegibilidade; não realiza estorno nem altera o evento." onSubmit={v=>action('cancel_event',{target_event:e.id,...v},'Cancelamento registrado. Se já houve fechamento, reconcilie para lançar o ajuste.')}/></details></details>)}</CollapsibleCard>
  <CollapsibleCard title={ <><Wallet/>Registrar Pix já realizado</> }><p>Saldo contábil: <strong>{promoterMoney(data.balanceCents)}</strong>. Este formulário apenas registra um comprovante; não envia dinheiro. Alterações financeiras pendentes bloqueiam o registro.</p><PaymentForm busy={busy} onSubmit={v=>action('record_payment',{target,...v},'Pagamento manual registrado; nenhuma transferência foi executada pelo site.')}/><h3>Pagamentos registrados</h3>{data.payments.map(p=><div className="promoter-list-row" key={p.id}><span>{p.external_reference}<small>{new Date(p.paid_at).toLocaleString('pt-BR')}</small></span><b>{promoterMoney(p.amount_cents)}</b></div>)}</CollapsibleCard><CollapsibleCard title={ <>Lançamentos e ajustes</> }>{data.entries.map(e=><div className="promoter-list-row" key={e.id}><span>Revisão {e.revision}<small>Taxa líquida: {promoterMoney(e.net_fee_cents)} • {e.reason}</small></span><b>{promoterMoney(e.commission_delta_cents)}</b></div>)}</CollapsibleCard></>}
  <CollapsibleCard title={ <>Configurar comissões</> }><p>Exclusivo do Administrador Geral. A justificativa registra por que você alterou os percentuais e mantém um histórico auditável; o promotor não preenche este campo.</p><p>{target?'Proposta individual para futuras indicações. Só entra em vigor após aceite expresso do promotor.':'Condição padrão para novos cadastros de promotores.'} Indicações existentes mantêm sua versão e seus fechamentos.</p><RateForm key={target||'global'} busy={busy} initial={data.program} onSubmit={v=>action('set_rates',{target,...v},target?'Proposta enviada ao promotor.':'Novo padrão versionado; contratos existentes preservados.')}/></CollapsibleCard>
@@ -21,7 +25,67 @@ function CollapsibleCard({title,children,defaultOpen=false}){return <details cla
 function PromoterBalancesList({rows,onManage}){
  const [records,setRecords]=useState({});
  useEffect(()=>{let active=true,index=0;async function worker(){while(active&&index<rows.length){const id=rows[index++].user_id;try{const value=await promoterRpc('dashboard',{target:id,page:0});if(!value?.owner||value.profile?.user_id!==id||value.balanceCents==null)throw Error('Saldo indisponível');if(active)setRecords(previous=>({...previous,[id]:value}))}catch{if(active)setRecords(previous=>({...previous,[id]:{failed:true}}))}}}Promise.all(Array.from({length:Math.min(3,rows.length)},worker));return()=>{active=false}},[rows]);
- return rows.map(p=>{const detail=records[p.user_id];return <details className="promoter-person-accordion" key={p.user_id}><summary><span><strong>{p.display_name}</strong><small>{p.email} • {({approved:'Aprovado',pending:'Aguardando aprovação',suspended:'Suspenso',rejected:'Não aprovado'})[p.status]||p.status}</small></span><span className="promoter-person-balance"><small>Saldo contábil</small><strong>{!detail?'Carregando...':detail.failed?'Indisponível':promoterMoney(detail.balanceCents)}</strong><small>Abrir / fechar ↓</small></span></summary><div className="promoter-accordion-body"><p>Saldo após ajustes e pagamentos registrados. Não representa lucro da plataforma nem um pagamento já realizado.</p><button type="button" onClick={()=>onManage(p.user_id)}>Gerenciar</button><h3>Eventos e comissões</h3>{!detail?<p role="status">Carregando valores...</p>:detail.failed?<p role="alert">Não foi possível consultar os valores. Abra Gerenciar para tentar novamente.</p>:detail.events.length?detail.events.map(event=><details className="promoter-event" key={event.id}><summary><strong>{event.title}</strong><span>{event.commission_cents==null?'Aguardando apuração':'Comissão: '+promoterMoney(event.commission_cents)}</span></summary><p>Percentual: {event.rate_bps==null?'Aguardando apuração':promoterPercent(event.rate_bps)}</p><p>Apuração: {event.reconciled_at?new Date(event.reconciled_at).toLocaleString('pt-BR'):'Aguardando realização e apuração financeira'}</p>{event.needs_reconciliation&&<p>Reconciliação financeira pendente.</p>}<button type="button" onClick={()=>onManage(p.user_id)}>Ver detalhes e histórico completo</button></details>):<p>Ainda não há eventos indicados para este promotor.</p>}{detail&&!detail.failed&&detail.events.length===100&&<p>Exibindo os primeiros 100 eventos. Use Gerenciar para navegar pelo histórico.</p>}</div></details>})
+ return rows.map(promoter=><PromoterBalanceCard key={promoter.user_id} promoter={promoter} detail={records[promoter.user_id]} onManage={onManage}/>)
+}
+
+function PromoterBalanceCard({promoter,detail,onManage}) {
+ const [open,setOpen]=useState(false)
+ const manage=()=>onManage(promoter.user_id)
+ return <details className="promoter-person-accordion" onToggle={event=>setOpen(event.currentTarget.open)}>
+  <summary><span><strong>{promoter.display_name}</strong><small>{promoter.email} • {({approved:'Aprovado',pending:'Aguardando aprovação',suspended:'Suspenso',rejected:'Não aprovado'})[promoter.status]||promoter.status}</small></span><span className="promoter-person-balance"><small>Saldo contábil</small><strong>{!detail?'Carregando...':detail.failed?'Indisponível':promoterMoney(detail.balanceCents)}</strong><small>Abrir / fechar ↓</small></span></summary>
+  <div className="promoter-accordion-body">
+   <p>Saldo das indicações de organizadores após ajustes e pagamentos registrados.</p>
+   <button type="button" onClick={manage}>Gerenciar</button>
+   {open&&<><h3>Vendas de ingressos por link</h3><EventSalesForPromoter userId={promoter.user_id}/></>}
+   <h3>Eventos e comissões</h3>
+   {!detail?<p role="status">Carregando valores...</p>:detail.failed?<p role="alert">Não foi possível consultar os valores. Abra Gerenciar para tentar novamente.</p>:detail.events.length?detail.events.map(event=><details className="promoter-event" key={event.id}><summary><strong>{event.title}</strong><span>{event.commission_cents==null?'Aguardando apuração':'Comissão: '+promoterMoney(event.commission_cents)}</span></summary><p>Percentual: {event.rate_bps==null?'Aguardando apuração':promoterPercent(event.rate_bps)}</p><p>Apuração: {event.reconciled_at?new Date(event.reconciled_at).toLocaleString('pt-BR'):'Aguardando realização e apuração financeira'}</p>{event.needs_reconciliation&&<p>Reconciliação financeira pendente.</p>}<button type="button" onClick={manage}>Ver detalhes e histórico completo</button></details>):<p>Ainda não há eventos indicados para este promotor.</p>}
+   {detail&&!detail.failed&&detail.events.length===100&&<p>Exibindo os primeiros 100 eventos. Use Gerenciar para navegar pelo histórico.</p>}
+  </div>
+ </details>
+}
+
+function EventSalesForPromoter({userId}) {
+ const {events}=useEventStore()
+ const [sales,setSales]=useState(null)
+ const [error,setError]=useState('')
+ const [revision,setRevision]=useState(0)
+ const [eventId,setEventId]=useState('')
+
+ useEffect(()=>{
+  let active=true
+  eventSales('by_promoter',{userId}).then(rows=>{
+   if(active)setSales(rows||[])
+  }).catch(()=>{
+   if(active)setError('Não foi possível consultar as vendas por link deste promotor.')
+  })
+  return ()=>{active=false}
+ },[userId,revision])
+
+ function reload() {
+  setSales(null)
+  setError('')
+  setRevision(current=>current+1)
+ }
+
+ const total=sales?.reduce((sum,row)=>sum+Number(row.commission_cents),0)
+ const availableEvents=events.filter(event=>!event.archived)
+ return <section className="event-sales" aria-label="Vendas atribuídas ao promotor">
+  {error?<><p role="alert">{error}</p><button type="button" onClick={reload}>Tentar novamente</button></>:sales===null?<p role="status">Consultando vendas por link…</p>:sales.length===0?<p>Para liberar um link de vendas, convide este promotor pelo painel do evento. Ele deve aceitar com a mesma conta.</p>:<>
+   <div className="promoter-row"><p>Comissão total apurada em vendas confirmadas <strong>{promoterMoney(total)}</strong></p><button type="button" onClick={reload}>Atualizar vendas</button></div>
+   {sales.map(row=>{
+    const url=eventSalesLink(row.event_slug||row.event_id,row.referral_secret)
+    return <details className="event-sales-person" key={row.id} open={sales.length===1}>
+     <summary><strong>{row.event_title}</strong> • {promoterMoney(row.commission_cents)} de comissão</summary>
+     {url?<SalesLink url={url} label="Link de venda de ingressos" copyLabel="Copiar link de vendas"/>:<p>Link de vendas indisponível para este evento.</p>}
+     <SalesFigures row={row}/>
+    </details>
+   })}
+  </>}
+  {availableEvents.length>0&&<div className="promoter-row">
+   <label>Configurar promotor em um evento<select value={eventId} onChange={event=>setEventId(event.target.value)}><option value="">Escolha o evento</option>{availableEvents.map(event=><option key={event.id} value={event.id}>{event.title}</option>)}</select></label>
+   {availableEvents.some(event=>event.id===eventId)&&<Link className="promoter-button" to={'/admin/evento/'+encodeURIComponent(eventId)+'/event_promoters'}>Abrir promotores do evento</Link>}
+  </div>}
+ </section>
 }
 function ActionForm({busy,title,fields,submit,onSubmit,check}){const [values,setValues]=useState(Object.fromEntries(fields.map(([k,,,options])=>[k,options?.[0]||'']))),[confirmed,setConfirmed]=useState(false);return <form aria-label={title} onSubmit={e=>{e.preventDefault();onSubmit(values)}}><div className="promoter-grid">{fields.map(([key,label,type,options])=><label key={key}>{label}{type==='select'?<select value={values[key]} onChange={e=>setValues({...values,[key]:e.target.value})}>{options.map(o=><option key={o} value={o}>{({approved:'Aprovar',rejected:'Rejeitar',suspended:'Suspender'})[o]||o}</option>)}</select>:<input required type={type} minLength={type==='text'?10:undefined} maxLength={2000} value={values[key]} onChange={e=>setValues({...values,[key]:e.target.value})}/>}</label>)}</div>{check&&<label className="promoter-check"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>{check}</label>}<button disabled={busy||Boolean(check&&!confirmed)}>{submit}</button></form>}
 function RateForm({busy,initial,onSubmit}){const [first,setFirst]=useState(String(initial.firstRateBps/100)),[recurring,setRecurring]=useState(String(initial.recurringRateBps/100)),[reason,setReason]=useState('');return <form onSubmit={e=>{e.preventDefault();onSubmit({first_bps:Math.round(Number(first)*100),recurring_bps:Math.round(Number(recurring)*100),reason})}}><div className="promoter-grid"><label>Primeiros 15 eventos (%)<input type="number" min="0" max="100" step="0.01" required value={first} onChange={e=>setFirst(e.target.value)}/></label><label>A partir do 16º evento (%)<input type="number" min="0" max="100" step="0.01" required value={recurring} onChange={e=>setRecurring(e.target.value)}/></label><label>Justificativa<input minLength={10} maxLength={2000} required value={reason} onChange={e=>setReason(e.target.value)}/></label></div><button disabled={busy}>Criar nova versão de percentuais</button></form>}

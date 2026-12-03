@@ -43,6 +43,7 @@ import { getEventPublicPath, matchesEventRoute } from '../utils/eventSlug'
 import { useAuth } from '../store/AuthStore'
 import { canManage } from '../utils/commerce'
 import {trackMeta} from '../services/metaPixel.js'
+import {getEventSalesReferral} from '../services/eventSalesPromoters'
 import {trackTicketChoice} from '../utils/metaFunnel.js'
 import useMetaFunnelView from '../hooks/useMetaFunnelView.js'
 
@@ -104,7 +105,8 @@ export default function Evento() {
     const params = new URLSearchParams({ event: event.id, ticket: chosen.id, q: String(chosen.type==='camarote'?1:quantity) })
     const source = searchParams.get('ref') || searchParams.get('utm_source')
     if (source) params.set('ref', source)
-    if (/^[a-fA-F0-9-]{36}$/.test(searchParams.get('ep')||'')) params.set('ep',searchParams.get('ep'))
+    const referral=getEventSalesReferral(searchParams)
+    if (referral) params.set('ep',referral)
     if (searchParams.get('campaign')) params.set('campaign',searchParams.get('campaign'))
 
     recordActivity(event.id,'checkout');navigate(`/checkout?${params}`)

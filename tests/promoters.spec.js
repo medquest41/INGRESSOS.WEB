@@ -46,10 +46,12 @@ async function mockApi(page,{role='cliente',price=0,error=false,owner=false,sign
  return {calls,orders,profile}
 }
 async function login(page,role='cliente',destination='/ingressos'){
+ await page.addLocatorHandler(page.getByRole('button',{name:'Fechar boas-vindas',exact:true}),button=>button.click(),{times:1})
  await page.goto('/login?returnTo=%2Fpromotores')
  await page.getByLabel('E-mail',{exact:true}).fill(role==='admin'?'medquest41@gmail.com':'cliente@example.test')
  await page.getByLabel('Senha',{exact:true}).fill('Synthetic-Test-123')
- await page.getByRole('button',{name:'Entrar',exact:true}).click();await expect(page).toHaveURL(/\/promotores$/);if(destination!=='/promotores')await page.goto(destination)
+ await page.getByRole('button',{name:'Entrar',exact:true}).click();await expect(page).toHaveURL(/\/promotores$/)
+ if(destination!=='/promotores')await page.goto(destination)
 }
 async function reviewedLegal(page,ready=true){
  const drafts=JSON.parse(await readFile(new URL('../src/legal/documents.json',import.meta.url),'utf8'))
@@ -140,3 +142,92 @@ for(const viewport of [{name:'desktop',width:1366,height:900},{name:'mobile',wid
  test('disabled program and invalid link never submit applications or signup',async({page})=>{const api=await mockApi(page);await reviewedLegal(page);const s=await program(page,{enabled:false});await page.goto('/indicacao/'+token);await expect(page.getByRole('heading',{name:'Link indisponível'})).toBeVisible();await login(page,'cliente','/promotores?participar=1');await expect(page.getByText(/O programa está desativado/)).toBeVisible();await expect(page.getByRole('button',{name:'Solicitar aprovação'})).toBeDisabled();expect(s.calls.some(c=>c.method==='promoter_apply')).toBe(false);expect(api.calls.some(c=>c.path==='/auth/v1/signup')).toBe(false)})
  })
 }
+
+test('event organizer copies the active promoter sales link and sees the confirmed commission',async({page,context})=>{
+ await context.grantPermissions(['clipboard-read','clipboard-write'])
+ await mockApi(page,{role:'admin',owner:true})
+ await reviewedLegal(page)
+ const referral='90000000-0000-4000-8000-000000000011'
+ const row={
+  id:'active-promoter',event_id:eventId,event_slug:'reveillon-exclusive-2027',
+  invited_name:'Bruno',commission_mode:'percent',commission_value:1000,
+  active:true,registered:true,referral_secret:referral,tickets:2,sales_cents:9000,commission_cents:900,orders:[],
+ }
+ const rows=[
+  row,
+  {...row,id:'inactive-promoter',invited_name:'Maria',active:false},
+  {...row,id:'pending-promoter',invited_name:'Joana',registered:false,invite_secret:'90000000-0000-4000-8000-000000000012'},
+ ]
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
+  expect(route.request().postDataJSON()).toEqual({action:'list',payload:{eventId}})
+  return route.fulfill({json:rows})
+ })
+ await login(page,'admin','/admin/evento/'+eventId+'/event_promoters')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ const promoter=page.locator('.event-sales-person').filter({hasText:'Bruno'})
+ await promoter.locator('summary').first().click()
+ const commission=promoter.locator('.event-sales-figures span').filter({hasText:'Comissão apurada'})
+ await expect(commission).toContainText(/R\$\s*9,00/)
+ await promoter.getByRole('button',{name:'Copiar link de vendas'}).click()
+ const copied=new URL(await page.evaluate(()=>navigator.clipboard.readText()))
+ expect(copied.pathname).toBe('/evento/reveillon-exclusive-2027')
+ expect(copied.searchParams.get('ep')).toBe(referral)
+ expect(copied.hash).toBe('#ingressos')
+
+ const inactive=page.locator('.event-sales-person').filter({hasText:'Maria'})
+ await inactive.locator('summary').first().click()
+ await expect(inactive.getByRole('button',{name:'Copiar link de vendas'})).toHaveCount(0)
+ const pending=page.locator('.event-sales-person').filter({hasText:'Joana'})
+ await pending.locator('summary').first().click()
+ await expect(pending.getByLabel('Convite para cadastro')).toHaveValue(/convite-divulgador/)
+ await expect(pending.getByRole('button',{name:'Copiar link de vendas'})).toHaveCount(0)
+})
+
+test('paid VIP checkout preserves only a valid event promoter referral',async({page})=>{
+ const listId='90000000-0000-4000-8000-000000000021'
+ const referral='90000000-0000-4000-8000-000000000022'
+ await mockApi(page,{price:1500,eventDetails:{vipLists:[{id:listId,name:'VIP com reserva',audience:'todos',price:15,ticketTypeId:batch}]}})
+ await page.goto('/evento/reveillon-exclusive-2027?ep='+referral+'#ingressos')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ const paidLink=page.getByRole('link',{name:'Participar e pagar'})
+ await paidLink.click()
+ await expect(page).toHaveURL(url=>url.pathname==='/checkout'&&url.searchParams.get('ep')===referral&&url.searchParams.get('vip')===listId)
+
+ await page.goto('/evento/reveillon-exclusive-2027?ep='+ '-'.repeat(36))
+ await expect(paidLink).toHaveAttribute('href',`/checkout?event=${eventId}&ticket=${batch}&q=1&vip=${listId}`)
+})
+
+test('central promoter card copies a ticket-sales link and refreshes attributed commission',async({page,context})=>{
+ await page.setViewportSize({width:390,height:860})
+ await context.grantPermissions(['clipboard-read','clipboard-write'])
+ await mockApi(page,{role:'admin',owner:true})
+ await reviewedLegal(page)
+ await program(page,{profile:djProfile,owner:true})
+ const referral='90000000-0000-4000-8000-000000000031'
+ const row={id:'event-seller',event_id:eventId,event_slug:'reveillon-exclusive-2027',event_title:'Festa da Virada',referral_secret:referral,tickets:2,sales_cents:9000,commission_cents:900,orders:[]}
+ let reads=0
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
+  expect(route.request().postDataJSON()).toEqual({action:'by_promoter',payload:{userId}})
+  reads++
+  return route.fulfill({json:[row]})
+ })
+ await login(page,'admin','/admin/promotores')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ const promoter=page.locator('.promoter-person-accordion').filter({hasText:'DJ Aurora'})
+ await expect(promoter).toBeVisible()
+ expect(reads).toBe(0)
+ await promoter.locator(':scope > summary').click()
+ const sales=promoter.getByRole('region',{name:'Vendas atribuídas ao promotor'})
+ await expect(sales.getByText(/Comissão total apurada em vendas confirmadas/)).toContainText(/R\$\s*9,00/)
+ await sales.getByRole('button',{name:'Copiar link de vendas'}).click()
+ const copied=new URL(await page.evaluate(()=>navigator.clipboard.readText()))
+ expect(copied.pathname).toBe('/evento/reveillon-exclusive-2027')
+ expect(copied.searchParams.get('ep')).toBe(referral)
+ expect(copied.hash).toBe('#ingressos')
+ row.commission_cents=1350
+ await sales.getByRole('button',{name:'Atualizar vendas'}).click()
+ await expect(sales.getByText(/Comissão total apurada em vendas confirmadas/)).toContainText(/R\$\s*13,50/)
+ await sales.getByLabel('Configurar promotor em um evento').selectOption(eventId)
+ await expect(sales.getByRole('link',{name:'Abrir promotores do evento'})).toHaveAttribute('href',`/admin/evento/${eventId}/event_promoters`)
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+})
