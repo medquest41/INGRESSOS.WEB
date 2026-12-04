@@ -6,3 +6,10 @@
 .event-sales-tier-row label{min-inline-size:0;margin:0}
 .event-sales-tier-row button{min-height:48px}
 @media(max-width:650px){.event-sales-tier-row{grid-template-columns:minmax(0,1fr)}.event-sales-tier-row button{justify-self:start}}
+.event-sales-network-request{display:flex;align-items:center;flex-wrap:wrap;gap:12px;justify-content:space-between;margin-block:10px}
+.event-sales-bonus{margin-block:16px}
+.event-sales-bonus li{margin-block:6px}
+.event-sales-tier-changes{margin:18px 0}
+.event-sales-tier-actions{display:flex;flex-wrap:wrap;gap:10px}
+.event-sales-tier-pending{padding:14px;margin-bottom:12px;border:1px solid #ad8c5866;border-radius:14px;background:#332b193d}
+.event-sales-tier-pending>p{margin:0}

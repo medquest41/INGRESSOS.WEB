@@ -3,6 +3,7 @@ import MetaPageView from './components/MetaPageView'
 import './HeaderLayout.css'
 import PublicMotionShell from './components/PublicMotionShell'
 import EventSalesPortal from './pages/EventSalesPortal'
+import EventSalesNetworkInvite from './pages/EventSalesNetworkInvite'
 import './promoterNavigation.css'
 import PromoterAdmin from './pages/PromoterAdmin'
 import PromoterReferral from './pages/PromoterReferral'
@@ -31,6 +32,7 @@ import './eventCinematic.css'
 export default function App() {
   return (
     <PublicMotionShell><MetaPageView/><AccountWelcome/><Routes><Route path="/convite-divulgador/:secret" element={<EventSalesPortal/>}/><Route path="/minhas-divulgacoes" element={<EventSalesPortal/>}/><Route path="/indicacao/:token" element={<PromoterReferral/>}/><Route path="/admin/promotores" element={<ProtectedRoute roles={['admin']}><PromoterAdmin/></ProtectedRoute>}/><Route path="/preferencias-legais" element={<LegalPreferences/>}/><Route path="/promotores" element={<PromoterApplication/>}/>
+      <Route path="/indicacao-promotor/:token" element={<EventSalesNetworkInvite/>}/>
       <Route path="/ingresso-compartilhado" element={<SharedTicket/>}/>
       <Route path="/institucional/:slug" element={<Institutional/>}/>
       <Route path="/organizador/:organizerId" element={<OrganizerEvents/>}/>

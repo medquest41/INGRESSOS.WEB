@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { commissionLabel, eventSales, eventSalesLink } from '../services/eventSalesPromoters'
 import { SalesFigures, SalesLink } from './EventSalesPromoters'
+import EventSalesNetwork from './EventSalesNetwork'
+import EventSalesTierProposal from './EventSalesTierProposal'
 
 export default function PromoterEventSales({ requestedEvent, showEmpty }) {
   const [snapshot, setSnapshot] = useState({ rows: null, failed: false })
@@ -64,6 +66,8 @@ export default function PromoterEventSales({ requestedEvent, showEmpty }) {
         : <p>Link indisponível para novas vendas neste evento. Você pode consultar as comissões já apuradas.</p>}
       <p>{commissionLabel(selected)}. Sua comissão entra na apuração quando o pagamento do pedido é confirmado.</p>
       <SalesFigures row={selected}/>
+      {selected.pending_tier_change&&<EventSalesTierProposal key={selected.pending_tier_change.id} row={selected} onRefresh={() => setRefresh(value => value + 1)}/>}
+      <EventSalesNetwork key={selected.event_id} row={selected}/>
       <button className="ghost-btn" type="button" onClick={() => setRefresh(value => value + 1)}>Atualizar vendas</button>
     </>}
   </section>

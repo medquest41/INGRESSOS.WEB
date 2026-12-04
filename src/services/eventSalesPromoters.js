@@ -3,6 +3,19 @@ export async function eventSales(action,payload={}){
  try{return await result(supabase.rpc('event_sales_promoters_api',{action,payload}))}catch(error){if(/PGRST202|does not exist|schema cache|Could not find the function/.test(error.code+' '+error.message))throw Error('Os promotores do evento ainda precisam ser ativados no banco. Solicite ao administrador a atualização 024.');throw error}
 }
 export async function inviteInfo(secret){try{return await result(supabase.rpc('event_sales_invite_info',{secret}))}catch{throw Error('Não foi possível consultar este convite. Peça ao organizador para conferir se ele está ativo.')}}
+export async function eventSalesNetwork(action,payload={}){
+ return await result(supabase.rpc('event_sales_network_api',{action,payload}))
+}
+
+export async function eventSalesNetworkInfo(token){
+ if(!referralPattern.test(token))return null
+ return await result(supabase.rpc('event_sales_network_info',{token}))
+}
+
+export function eventSalesNetworkLink(token){
+ return referralPattern.test(token)?new URL('/indicacao-promotor/'+token,window.location.origin).href:''
+}
+
 const referralPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 export function getEventSalesReferral(searchParams){
  const secret=searchParams.get('ep')||''

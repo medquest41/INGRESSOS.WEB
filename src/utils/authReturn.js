@@ -10,6 +10,7 @@ export function safeReturnTo(value) {
   const path = url.pathname
   if (!['/', '/eventos', '/ingressos', '/meus-ingressos', '/checkout', '/criar-evento', '/promotores', '/minhas-divulgacoes', '/preferencias-legais', '/admin'].includes(path) &&
       !/^\/convite-divulgador\/[a-fA-F0-9-]{36}$/.test(path) &&
+      !/^\/indicacao-promotor\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(path) &&
       !/^\/evento\/[a-zA-Z0-9_-]+$/.test(path) &&
       !/^\/admin\/evento\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)?$/.test(path)) return null
   return path + url.search

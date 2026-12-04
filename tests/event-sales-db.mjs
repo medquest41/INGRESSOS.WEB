@@ -181,4 +181,243 @@ assert.equal(tierRow.tickets,3)
 assert.equal(tierRow.commission_cents,1600)
 assert.equal(tierRow.orders.find(order=>order.id===tierFirst).commissionCents,0)
 
-await db.close();console.log('PASS: SQL authorization, sales attribution, flat commissions, and progressive tier boundaries, confirmations and reversals.')
+const networkEvent='20000000-0000-4000-8000-000000000004'
+const [maria,pedro,ana]=[6,7,8].map(n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0'))
+await db.exec('reset role')
+await db.query(`insert into events(id,organization_id,title,slug) values($1,$2,'Evento com indicações','evento-rede')`,[networkEvent,org])
+for(const [index,user] of [maria,pedro,ana].entries()){
+ await db.query(`insert into auth.users(id,email,email_confirmed_at) values($1,$2,now())`,[user,`network-${index}@example.test`])
+ await db.query(`insert into profiles values($1,'cliente',true,null)`,[user])
+}
+await identity(owner)
+const oldInvite=await rpc('create',{eventId:networkEvent,name:'João',mode:'percent',value:1000})
+await identity(bruno)
+await rpc('join',{secret:oldInvite.invite,accepted:true})
+
+await db.exec('reset role')
+const networkMigration=await readFile(new URL('../supabase/migrations/034_event_sales_promoter_network.sql',import.meta.url),'utf8')
+await db.exec(networkMigration)
+await db.exec(networkMigration)
+async function net(action,payload={}){
+ return (await db.query('select public.event_sales_network_api($1,$2::jsonb) as data',[action,JSON.stringify(payload)])).rows[0].data
+}
+async function myNetworkRow(user){
+ await identity(user)
+ return (await rpc('mine')).find(row=>row.event_id===networkEvent)
+}
+const rootNetwork=await myNetworkRow(bruno)
+assert.ok(rootNetwork.network_token)
+assert.equal(rootNetwork.id,oldInvite.id)
+assert.equal(rootNetwork.commission_value,1000)
+assert.equal(rootNetwork.network_bonus_cents,0)
+await identity('','anon')
+const publicNetwork=(await db.query('select public.event_sales_network_info($1) as info',[rootNetwork.network_token])).rows[0].info
+assert.deepEqual(publicNetwork,{eventId:networkEvent,eventTitle:'Evento com indicações',promoterName:'João',available:true})
+await assert.rejects(()=>net('request',{token:rootNetwork.network_token,name:'Visitante'}),/permission denied/)
+await identity(bruno)
+assert.equal((await net('status',{token:rootNetwork.network_token})).status,'registered')
+await identity(buyer)
+await assert.rejects(()=>net('list_requests',{eventId:networkEvent}),/permiss/i)
+
+async function recruit(applicant,name,referrer){
+ const token=referrer.network_token
+ await identity(applicant)
+ assert.equal((await net('status',{token})).status,'none')
+ assert.equal((await net('request',{token,name})).status,'pending')
+ assert.equal((await net('request',{token,name})).status,'pending')
+ assert.ok(!(await rpc('mine')).some(row=>row.event_id===networkEvent))
+ await identity(owner)
+ const requests=await net('list_requests',{eventId:networkEvent})
+ const request=requests.find(row=>row.name===name)
+ assert.ok(request)
+ assert.equal(request.referrer_name,referrer.invited_name)
+ const terms={requestId:request.id,eventId:networkEvent,mode:'percent',value:1400}
+ await assert.rejects(()=>net('approve_request',{...terms,eventId:tierEvent}))
+ const approved=await net('approve_request',terms)
+ assert.ok(approved.id)
+ await identity(buyer)
+ assert.equal((await net('status',{token})).invite,undefined)
+ await assert.rejects(()=>rpc('join',{secret:approved.invite,accepted:true}))
+ await identity(applicant)
+ const authorized=await net('status',{token})
+ assert.equal(authorized.status,'approved')
+ assert.equal(authorized.invite,approved.invite)
+ await rpc('join',{secret:authorized.invite,accepted:true})
+ assert.equal((await net('status',{token})).status,'registered')
+ return await myNetworkRow(applicant)
+}
+
+const mariaNetwork=await recruit(maria,'Maria',rootNetwork)
+const pedroNetwork=await recruit(pedro,'Pedro',mariaNetwork)
+const anaNetwork=await recruit(ana,'Ana',pedroNetwork)
+await identity(maria)
+await assert.rejects(()=>net('request',{token:anaNetwork.network_token,name:'Maria novamente'}))
+
+async function networkOrder({number,seller,netAmount,payer=buyer,verified=true,status='approved'}){
+ const id='40000000-0000-4000-8000-'+String(number).padStart(12,'0')
+ const paymentId='mp-network-'+number
+ const total=netAmount+1000
+ await db.exec('reset role')
+ await db.query(`insert into orders(id,event_id,user_id,source,status,quantity,subtotal_cents,discount_cents,total_cents,payment_id) values ($1,$2,$3,$4,$5,1,$6,200,$7,$8)`,[id,networkEvent,payer,'event-promoter:'+seller.referral_secret,status,netAmount+200,total,paymentId])
+ if(verified){
+  await db.query(`insert into payments values($1,'mercadopago',$2,'approved',$3,'BRL')`,[id,paymentId,total])
+  await db.query(`insert into order_status_history values($1,'approved',now())`,[id])
+ }
+ return id
+}
+await networkOrder({number:301,seller:mariaNetwork,netAmount:10000})
+const pedroOrder=await networkOrder({number:302,seller:pedroNetwork,netAmount:60000})
+await networkOrder({number:303,seller:anaNetwork,netAmount:20000})
+await networkOrder({number:304,seller:mariaNetwork,netAmount:99000,verified:false})
+await networkOrder({number:305,seller:mariaNetwork,netAmount:99000,status:'pending'})
+await networkOrder({number:306,seller:mariaNetwork,netAmount:99000,payer:maria})
+await networkOrder({number:307,seller:mariaNetwork,netAmount:99000,payer:bruno})
+assert.equal((await myNetworkRow(bruno)).network_bonus_cents,350)
+assert.equal((await myNetworkRow(maria)).network_bonus_cents,400)
+assert.equal((await myNetworkRow(pedro)).network_bonus_cents,100)
+assert.equal((await myNetworkRow(ana)).network_bonus_cents,0)
+assert.deepEqual((await myNetworkRow(bruno)).network_levels.map(level=>[level.level,level.bonus_cents,level.sales_cents]),[[1,50,10000],[2,300,60000]])
+
+await db.exec('reset role')
+await db.query(`insert into refunds values($1,61000,'approved')`,[pedroOrder])
+assert.equal((await myNetworkRow(bruno)).network_bonus_cents,50)
+assert.equal((await myNetworkRow(maria)).network_bonus_cents,100)
+await identity(owner)
+const organizerNetwork=(await rpc('list',{eventId:networkEvent})).find(row=>row.id===rootNetwork.id)
+assert.ok(!organizerNetwork.network_token)
+assert.equal(organizerNetwork.network_bonus_cents,50)
+await rpc('toggle',{eventId:networkEvent,id:rootNetwork.id,active:false})
+const disabledNetwork=await myNetworkRow(bruno)
+assert.ok(!disabledNetwork.network_token)
+assert.equal(disabledNetwork.network_bonus_cents,50)
+
+const editEvent='20000000-0000-4000-8000-000000000005'
+await db.exec('reset role')
+await db.query(`insert into events(id,organization_id,title,slug) values($1,$2,'Evento com faixas editáveis','evento-faixas-editaveis')`,[editEvent,org])
+await identity(owner)
+const editInvite=await rpc('create',{eventId:editEvent,name:'Gabi',mode:'percent',value:1000})
+await identity(maria)
+await rpc('join',{secret:editInvite.invite,accepted:true})
+async function editableRow() {
+ await identity(maria)
+ return (await rpc('mine')).find(row=>row.id===editInvite.id)
+}
+const saleLinkBefore=(await editableRow()).referral_secret
+async function editableSale(number,quantity,status='approved') {
+ const id='40000000-0000-4000-8000-'+String(number).padStart(12,'0')
+ const paymentId='mp-edit-'+number
+ const subtotal=10000*quantity
+ const total=subtotal+120
+ await db.exec('reset role')
+ await db.query(`insert into orders(id,event_id,user_id,source,status,quantity,subtotal_cents,total_cents,payment_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[id,editEvent,buyer,'event-promoter:'+saleLinkBefore,status,quantity,subtotal,total,paymentId])
+ if(status==='approved'){
+  await db.query(`insert into payments values($1,'mercadopago',$2,'approved',$3,'BRL')`,[id,paymentId,total])
+  await db.query(`insert into order_status_history values($1,'approved',now())`,[id])
+ }
+ return {id,paymentId,total}
+}
+const earlier=await editableSale(401,2)
+const inFlight=await editableSale(402,2,'pending')
+
+const editMigration=await readFile(new URL('../supabase/migrations/035_event_sales_tier_agreements.sql',import.meta.url),'utf8')
+await db.exec(editMigration)
+await db.exec(editMigration)
+const tierEdit={eventId:editEvent,id:editInvite.id,expectedRevision:null,expectedProposal:null}
+const originalProposal=[{units:2,rateBps:1400}]
+const revisedProposal=[{units:3,rateBps:1500}]
+await identity(buyer)
+await assert.rejects(()=>rpc('propose_tiers',{...tierEdit,tiers:originalProposal}))
+await identity(owner)
+await assert.rejects(()=>rpc('propose_tiers',{...tierEdit,eventId:networkEvent,tiers:originalProposal}))
+await assert.rejects(()=>rpc('propose_tiers',{...tierEdit,tiers:[{units:3,rateBps:800}]}))
+await rpc('propose_tiers',{...tierEdit,tiers:originalProposal})
+let editRow=await editableRow()
+const oldProposalId=editRow.pending_tier_change.id
+assert.deepEqual(editRow.pending_tier_change.tiers,originalProposal)
+assert.equal(editRow.commission_cents,2000)
+assert.equal(editRow.referral_secret,saleLinkBefore)
+
+await identity(owner)
+await assert.rejects(()=>rpc('propose_tiers',{...tierEdit,tiers:revisedProposal}))
+await rpc('propose_tiers',{...tierEdit,expectedProposal:oldProposalId,tiers:revisedProposal})
+editRow=await editableRow()
+const chosenId=editRow.pending_tier_change.id
+assert.notEqual(chosenId,oldProposalId)
+assert.deepEqual(editRow.pending_tier_change.tiers,revisedProposal)
+const acceptance={id:editInvite.id,revisionId:chosenId,tiers:revisedProposal,accepted:true}
+await assert.rejects(()=>rpc('accept_tiers',{...acceptance,revisionId:oldProposalId}))
+await assert.rejects(()=>rpc('accept_tiers',{...acceptance,tiers:originalProposal}))
+await assert.rejects(()=>rpc('accept_tiers',{...acceptance,accepted:false}))
+await identity(buyer)
+await assert.rejects(()=>rpc('accept_tiers',acceptance))
+await identity(maria)
+await rpc('accept_tiers',acceptance)
+await rpc('accept_tiers',acceptance)
+editRow=await editableRow()
+assert.equal(editRow.tier_revision,chosenId)
+assert.deepEqual(editRow.commission_tiers,revisedProposal)
+assert.ok(!editRow.pending_tier_change)
+assert.equal(editRow.orders.find(order=>order.id===earlier.id).commissionCents,2000)
+
+await db.exec('reset role')
+await db.query(`insert into payments values($1,'mercadopago',$2,'approved',$3,'BRL')`,[inFlight.id,inFlight.paymentId,inFlight.total])
+await db.query(`update orders set status='approved' where id=$1`,[inFlight.id])
+await db.query(`insert into order_status_history values($1,'approved',now())`,[inFlight.id])
+editRow=await editableRow()
+assert.equal(editRow.tickets,4)
+assert.equal(editRow.orders.find(order=>order.id===inFlight.id).commissionCents,3000)
+assert.equal(editRow.commission_cents,5000)
+
+await identity(owner)
+const clearTerms={...tierEdit,expectedRevision:chosenId,tiers:[]}
+await rpc('propose_tiers',clearTerms)
+editRow=await editableRow()
+assert.deepEqual(editRow.pending_tier_change.tiers,[])
+await identity(owner)
+await rpc('withdraw_tier_change',{eventId:editEvent,id:editInvite.id,revisionId:editRow.pending_tier_change.id})
+assert.ok(!(await editableRow()).pending_tier_change)
+await identity(owner)
+await rpc('propose_tiers',clearTerms)
+editRow=await editableRow()
+await rpc('accept_tiers',{...acceptance,revisionId:editRow.pending_tier_change.id,tiers:[]})
+const later=await editableSale(403,1)
+editRow=await editableRow()
+assert.deepEqual(editRow.commission_tiers,[])
+assert.equal(editRow.orders.find(order=>order.id===earlier.id).commissionCents,2000)
+assert.equal(editRow.orders.find(order=>order.id===inFlight.id).commissionCents,3000)
+assert.equal(editRow.orders.find(order=>order.id===later.id).commissionCents,1000)
+assert.equal(editRow.referral_secret,saleLinkBefore)
+assert.equal(editRow.commission_cents,6000)
+
+await db.exec('reset role')
+await db.query(`insert into refunds values($1,$2,'approved')`,[earlier.id,earlier.total])
+editRow=await editableRow()
+assert.equal(editRow.orders.find(order=>order.id===earlier.id).commissionCents,0)
+assert.equal(editRow.orders.find(order=>order.id===inFlight.id).commissionCents,3000)
+assert.equal(editRow.commission_cents,4000)
+
+await identity(owner)
+await rpc('propose_tiers',{
+ eventId:tierEvent,id:tierInvite.id,tiers:[],expectedRevision:null,expectedProposal:null,
+})
+await identity(bruno)
+const originalTierMember=(await rpc('mine')).find(row=>row.id===tierInvite.id)
+assert.equal(originalTierMember.commission_cents,1600)
+await rpc('accept_tiers',{
+ id:tierInvite.id,revisionId:originalTierMember.pending_tier_change.id,tiers:[],accepted:true,
+})
+const originallyTiered=(await rpc('mine')).find(row=>row.id===tierInvite.id)
+assert.deepEqual(originallyTiered.commission_tiers,[])
+assert.equal(originallyTiered.commission_cents,1600)
+assert.equal(originallyTiered.orders.find(order=>order.id===tierLater).commissionCents,1600)
+await db.exec('reset role')
+await db.query(`update orders set payment_id='verified-after-edit' where id=$1`,[unverified])
+await db.query(`insert into payments values($1,'mercadopago','verified-after-edit','approved',66000,'BRL')`,[unverified])
+await db.query(`insert into order_status_history values($1,'approved',now())`,[unverified])
+await identity(bruno)
+const verifiedAfterEdit=(await rpc('mine')).find(row=>row.id===tierInvite.id)
+assert.equal(verifiedAfterEdit.orders.find(order=>order.id===unverified).commissionCents,6000)
+assert.equal(verifiedAfterEdit.commission_cents,7600)
+assert.equal((await myNetworkRow(maria)).network_bonus_cents,100)
+
+await db.close();console.log('PASS: authorization, attribution, two-level referrals, tier changes, and preserved historical commissions.')

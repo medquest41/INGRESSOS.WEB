@@ -14,3 +14,11 @@ test('15.2 explicit tickets and event context survive authentication', () => {
   }
   assert.equal(authDestination('', '/evento/festa?ref=campanha'), '/evento/festa?ref=campanha')
 })
+
+test('event promoter referral returns to its exact invitation after authentication', () => {
+  const target = '/indicacao-promotor/90000000-0000-4000-8000-000000000001'
+  assert.equal(authDestination(loginPath(target).split('?')[1]), target)
+  for (const invalid of ['/indicacao-promotor/' + '-'.repeat(36), target + '/outro', '//' + target]) {
+    assert.equal(authDestination(new URLSearchParams({ returnTo: invalid }).toString()), '/eventos')
+  }
+})

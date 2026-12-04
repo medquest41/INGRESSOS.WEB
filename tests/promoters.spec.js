@@ -331,6 +331,62 @@ test('organizer adds custom progressive commission tiers with no preset values',
  expect(calls).toEqual([{action:'create_tiered',payload:{eventId,name:'Bruno',mode:'percent',value:750,tiers:[{units:10,rateBps:1250},{units:20,rateBps:2000},{units:200,rateBps:4500}]}}])
 })
 
+test('organizer edits existing commission tiers and keeps the active rate until acceptance',async({page})=>{
+ await mockApi(page,{role:'admin',owner:true})
+ await reviewedLegal(page)
+ await program(page)
+ const id='90000000-0000-4000-8000-000000000081'
+ const tierRevision='90000000-0000-4000-8000-000000000082'
+ const firstProposal='90000000-0000-4000-8000-000000000083'
+ const secondProposal='90000000-0000-4000-8000-000000000084'
+ const promoter={id,event_id:eventId,invited_name:'Manu',registered:true,active:true,commission_mode:'percent',commission_value:1000,
+  commission_tiers:[{units:10,rateBps:1250}],tier_revision:tierRevision,tickets:15,sales_cents:9000,commission_cents:1100,orders:[]}
+ const calls=[]
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
+  const request=route.request().postDataJSON()
+  if(request.action==='list')return route.fulfill({json:[promoter]})
+  calls.push(request)
+  if(request.action==='propose_tiers'){
+   promoter.pending_tier_change={id:calls.length===1?firstProposal:secondProposal,tiers:request.payload.tiers}
+  }
+  if(request.action==='withdraw_tier_change')delete promoter.pending_tier_change
+  return route.fulfill({json:{ok:true}})
+ })
+
+ await login(page,'admin','/admin/evento/'+eventId+'/event_promoters')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ const card=page.locator('.event-sales-person').filter({hasText:'Manu'})
+ await card.locator('summary').first().click()
+ await card.getByRole('button',{name:'Editar faixas',exact:true}).click()
+ const editor=card.getByRole('form',{name:'Editar faixas de comissão'})
+ const first=editor.getByRole('group',{name:'Faixa 1'})
+ await expect(first.getByLabel('A partir de (unidades)')).toHaveValue('10')
+ await expect(first.getByLabel('Comissão da faixa (%)')).toHaveValue('12,5')
+ await first.getByLabel('A partir de (unidades)').fill('12')
+ await first.getByLabel('Comissão da faixa (%)').fill('14,5')
+ await editor.getByRole('button',{name:/Adicionar faixa/}).click()
+ const second=editor.getByRole('group',{name:'Faixa 2'})
+ await second.getByLabel('A partir de (unidades)').fill('30')
+ await second.getByLabel('Comissão da faixa (%)').fill('20')
+ await editor.getByRole('button',{name:'Enviar proposta'}).click()
+ await expect(card.getByText('Alteração de faixas aguardando aceite')).toBeVisible()
+ await expect(card.getByText(/Faixa atual 12,5%/)).toBeVisible()
+ expect(calls[0]).toEqual({action:'propose_tiers',payload:{eventId,id,tiers:[{units:12,rateBps:1450},{units:30,rateBps:2000}],expectedRevision:tierRevision,expectedProposal:null}})
+
+ await card.getByRole('button',{name:'Editar faixas',exact:true}).click()
+ await expect(first.getByLabel('Comissão da faixa (%)')).toHaveValue('14,5')
+ await editor.getByRole('button',{name:'Remover faixa 2'}).click()
+ await editor.getByRole('button',{name:'Remover faixa 1'}).click()
+ await editor.getByRole('button',{name:'Enviar proposta'}).click()
+ await expect(card.getByText(/A proposta mantém apenas a comissão inicial/)).toBeVisible()
+ expect(calls[1]).toEqual({action:'propose_tiers',payload:{eventId,id,tiers:[],expectedRevision:tierRevision,expectedProposal:firstProposal}})
+
+ await card.getByRole('button',{name:'Retirar proposta'}).click()
+ await expect(card.getByText('Proposta retirada.')).toBeVisible()
+ await expect(card.getByText('Alteração de faixas aguardando aceite')).toHaveCount(0)
+ expect(calls[2]).toEqual({action:'withdraw_tier_change',payload:{eventId,id,revisionId:secondProposal}})
+})
+
 test('event promoter reviews and accepts the exact progressive commission tiers',async({page})=>{
  await mockApi(page)
  await reviewedLegal(page)
@@ -359,5 +415,152 @@ test('event promoter reviews and accepts the exact progressive commission tiers'
  await page.getByRole('checkbox',{name:/Li e aceito as condições/}).check()
  await accept.click()
  await expect(page.getByText('Você já está cadastrado neste evento. Seu painel aparece abaixo.')).toBeVisible()
+ expect(accepted).toBe(true)
+})
+
+test('referred applicant signs in, requests participation and follows the approved private invitation',async({page})=>{
+ await mockApi(page)
+ await reviewedLegal(page)
+ await program(page)
+ const token='90000000-0000-4000-8000-000000000071'
+ const invite='90000000-0000-4000-8000-000000000072'
+ const destination=`/indicacao-promotor/${token}`
+ let request={status:'none'}
+ const submitted=[]
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_network_info',route=>{
+  expect(route.request().postDataJSON()).toEqual({token})
+  return route.fulfill({json:{eventId,eventTitle:'Virada de teste',promoterName:'DJ Aurora',available:true}})
+ })
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_network_api',route=>{
+  const payload=route.request().postDataJSON()
+  if(payload.action==='request'){
+   submitted.push(payload.payload)
+   request={status:'pending'}
+  }else expect(payload).toEqual({action:'status',payload:{token}})
+  return route.fulfill({json:request})
+ })
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_invite_info',route=>{
+  expect(route.request().postDataJSON()).toEqual({secret:invite})
+  return route.fulfill({json:{name:'Marina da Silva',eventId,eventTitle:'Virada de teste',mode:'percent',value:1000,available:true}})
+ })
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>route.fulfill({json:[]}))
+
+ await page.goto(destination)
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ await expect(page.getByText(/DJ Aurora indicou você/)).toBeVisible()
+ const signup=await page.getByRole('link',{name:'Criar minha conta'}).getAttribute('href')
+ const signupParams=new URL(signup,page.url()).searchParams
+ expect(signupParams.get('returnTo')).toBe(destination)
+ expect(signupParams.get('cadastro')).toBe('1')
+ await page.addLocatorHandler(page.getByRole('button',{name:'Fechar boas-vindas',exact:true}),button=>button.click(),{times:1})
+ await page.getByRole('link',{name:'Já tenho conta — entrar'}).click()
+ await page.getByLabel('E-mail',{exact:true}).fill('cliente@example.test')
+ await page.getByLabel('Senha',{exact:true}).fill('Synthetic-Test-123')
+ await page.getByRole('button',{name:'Entrar',exact:true}).click()
+ await expect(page).toHaveURL(url=>url.pathname===destination)
+ await page.getByLabel('Seu nome como promotor').fill('Marina da Silva')
+ await page.getByRole('button',{name:'Solicitar participação'}).click()
+ await expect(page.getByText(/Solicitação enviada. Aguarde a aprovação/)).toBeVisible()
+ expect(submitted).toEqual([{token,name:'Marina da Silva'}])
+ await expect(page.getByRole('link',{name:'Ver convite e condições'})).toHaveCount(0)
+
+ request={status:'approved',invite}
+ await page.getByRole('button',{name:'Atualizar status'}).click()
+ await page.getByRole('link',{name:'Ver convite e condições'}).click()
+ await expect(page).toHaveURL(new RegExp(`/convite-divulgador/${invite}$`))
+ await expect(page.getByRole('heading',{name:'Marina da Silva, divulgue Virada de teste'})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Aceitar convite e gerar meu link'})).toBeDisabled()
+})
+
+test('organizer releases a referred promoter with their own commission terms',async({page})=>{
+ await mockApi(page,{role:'admin',owner:true})
+ await reviewedLegal(page)
+ await program(page)
+ const requestId=randomUUID()
+ const calls=[]
+ let pending=[{id:requestId,name:'Maria',referrer_name:'João'}]
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_network_api',route=>{
+  const request=route.request().postDataJSON()
+  if(request.action==='list_requests')return route.fulfill({json:pending})
+  calls.push(request)
+  pending=[]
+  return route.fulfill({json:{id:randomUUID(),invite:randomUUID()}})
+ })
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>route.fulfill({json:[]}))
+ await login(page,'admin','/admin/evento/'+eventId+'/event_promoters')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ await expect(page.getByRole('heading',{name:'Pedidos de promotores indicados'})).toBeVisible()
+ await page.getByRole('button',{name:'Preparar convite'}).click()
+ await expect(page.getByLabel('Nome do promotor')).toHaveValue('Maria')
+ await page.getByLabel('Comissão (%)',{exact:true}).fill('12')
+ await page.getByRole('button',{name:'Liberar convite da indicação'}).click()
+ await expect(page.getByText(/Convite liberado/)).toBeVisible()
+ await expect(page.getByRole('heading',{name:'Pedidos de promotores indicados'})).toHaveCount(0)
+ expect(calls).toEqual([{action:'approve_request',payload:{eventId,requestId,name:'Maria',mode:'percent',value:1200}}])
+})
+
+test('existing promoter copies a recruiting link and sees the two bonus levels separately',async({page,context})=>{
+ await context.grantPermissions(['clipboard-read','clipboard-write'])
+ await mockApi(page)
+ await reviewedLegal(page)
+ await program(page)
+ const salesToken=randomUUID()
+ const networkToken=randomUUID()
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>route.fulfill({json:[{
+  id:randomUUID(),event_id:eventId,event_title:'Virada de teste',event_slug:'reveillon-exclusive-2027',
+  active:true,event_published:true,commission_mode:'percent',commission_value:1000,referral_secret:salesToken,
+  network_token:networkToken,network_bonus_cents:350,network_levels:[
+   {level:1,bonus_cents:50,sales_cents:10000},{level:2,bonus_cents:300,sales_cents:60000},
+  ],tickets:1,sales_cents:20000,commission_cents:2000,orders:[],
+ }]}))
+ await login(page,'cliente','/minhas-divulgacoes')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ await expect(page.getByLabel('Link de divulgação')).toHaveValue(new RegExp('ep='+salesToken))
+ await page.getByRole('button',{name:'Gerar link de indicação'}).click()
+ await page.getByRole('button',{name:'Copiar link de indicação'}).click()
+ await expect(page.getByLabel('Link para indicar promotores')).toHaveValue(new RegExp('/indicacao-promotor/'+networkToken+'$'))
+ expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain(networkToken)
+ await page.getByText(/Bônus por indicar promotores.*3,50/).click()
+ await expect(page.getByText(/1º nível/)).toBeVisible()
+ await expect(page.getByText(/2º nível/)).toBeVisible()
+ await expect(page.getByText(/3º nível/)).toHaveCount(0)
+})
+
+test('existing promoter accepts the displayed revision and keeps the same sales link',async({page})=>{
+ await mockApi(page)
+ await reviewedLegal(page)
+ await program(page)
+ const memberId=randomUUID()
+ const revisionId=randomUUID()
+ const salesToken=randomUUID()
+ const newTiers=[{units:20,rateBps:1500}]
+ let accepted=false
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
+  const request=route.request().postDataJSON()
+  if(request.action==='accept_tiers'){
+   expect(request.payload).toEqual({id:memberId,revisionId,tiers:newTiers,accepted:true})
+   accepted=true
+   return route.fulfill({json:{ok:true}})
+  }
+  return route.fulfill({json:[{
+   id:memberId,event_id:eventId,event_title:'Virada de teste',event_slug:'reveillon-exclusive-2027',
+   active:true,event_published:true,commission_mode:'percent',commission_value:1000,
+   referral_secret:salesToken,tickets:21,sales_cents:21000,commission_cents:2100,orders:[],
+   commission_tiers:accepted?newTiers:[],
+   tier_revision:accepted?revisionId:null,
+   pending_tier_change:accepted?null:{id:revisionId,tiers:newTiers},
+  }]})
+ })
+ await login(page,'cliente','/minhas-divulgacoes')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ const proposal=page.getByRole('form',{name:'Proposta de faixas de comissão'})
+ const accept=proposal.getByRole('button',{name:'Aceitar mudança de comissão'})
+ await expect(proposal.getByText('15% a partir da 20ª unidade vendida',{exact:true})).toBeVisible()
+ await expect(accept).toBeDisabled()
+ await proposal.getByRole('checkbox',{name:'Li e aceito estas condições de comissão.'}).check()
+ await accept.click()
+ await expect(proposal).toHaveCount(0)
+ await expect(page.getByText(/Faixa atual/)).toContainText('15%')
+ await expect(page.getByLabel('Link de divulgação')).toHaveValue(new RegExp('ep='+salesToken))
  expect(accepted).toBe(true)
 })
