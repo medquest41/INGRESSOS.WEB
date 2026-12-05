@@ -12,6 +12,29 @@ export async function eventSalesNetworkInfo(token){
  return await result(supabase.rpc('event_sales_network_info',{token}))
 }
 
+export async function eventSalesTicketPermissions(action,payload){
+ return await result(supabase.rpc('event_sales_ticket_permissions_api',{action,payload}))
+}
+
+export async function eventSalesMonthlyConfig(action,payload){
+ return await result(supabase.rpc('event_sales_monthly_config',{action,payload}))
+}
+
+export async function eventSalesMonthlyReport(action,payload){
+ return await result(supabase.rpc('event_sales_monthly_report',{action,payload}))
+}
+
+export async function eventSalesRestrictedTickets(eventId,token){
+ const response=await supabase.rpc('event_sales_restricted_tickets',{target_event:eventId,token})
+ // During deployment the previous database still has no ticket restrictions.
+ if(response.error?.code==='PGRST202')return {available:true,blocked_ticket_ids:[]}
+ if(response.error)throw Error(response.error.message)
+ if(typeof response.data?.available!=='boolean'||!Array.isArray(response.data.blocked_ticket_ids)){
+  throw Error('Resposta inválida ao consultar os ingressos do promotor.')
+ }
+ return response.data
+}
+
 export function eventSalesNetworkLink(token){
  return referralPattern.test(token)?new URL('/indicacao-promotor/'+token,window.location.origin).href:''
 }

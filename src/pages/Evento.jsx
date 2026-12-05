@@ -46,6 +46,7 @@ import {trackMeta} from '../services/metaPixel.js'
 import {getEventSalesReferral,isEventSalesLanding} from '../services/eventSalesPromoters'
 import {trackTicketChoice} from '../utils/metaFunnel.js'
 import useMetaFunnelView from '../hooks/useMetaFunnelView.js'
+import useEventSalesTicketAccess,{useEventSalesCatalog} from '../hooks/useEventSalesTicketAccess.js'
 
 const brl = (v) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
@@ -58,10 +59,13 @@ export default function Evento() {
   const { events, getRemaining, isLocalDemo, refresh } = useEventStore()
   const { currentUser, organizations=[] } = useAuth()
 
-  const event = useMemo(
+  const fullEvent = useMemo(
     () => events.find((item) => matchesEventRoute(item, eventKey)),
     [events, eventKey],
   )
+  const referral=getEventSalesReferral(searchParams)
+  const access=useEventSalesTicketAccess(fullEvent?.id,isLocalDemo?'':referral)
+  const event=useEventSalesCatalog(fullEvent,access)
 
   const {root:motionRoot,enabled:motionEnabled,paused:motionPaused,reduced:motionReduced,toggle:toggleMotion}=useEventMotion(event?.id)
   const [selectedTicketId, setSelectedTicketId] = useState(null)
@@ -107,12 +111,11 @@ export default function Evento() {
   }
 
   function checkout(chosen=selectedTicket) {
-    if (!chosen?.id || chosen.soldInPerson) return
+    if (!chosen?.id || chosen.soldInPerson || access.status!=='ready' || access.blocked.has(chosen.id)) return
     const category=requiredUnitCategory(event,chosen);if(category){setSeatingCategory(category.id);setSeatingRequest(n=>n+1);return}
     const params = new URLSearchParams({ event: event.id, ticket: chosen.id, q: String(chosen.type==='camarote'?1:quantity) })
     const source = searchParams.get('ref') || searchParams.get('utm_source')
     if (source) params.set('ref', source)
-    const referral=getEventSalesReferral(searchParams)
     if (referral) params.set('ep',referral)
     if (searchParams.get('campaign')) params.set('campaign',searchParams.get('campaign'))
 
@@ -192,10 +195,13 @@ export default function Evento() {
 
           <div className="purchase-layout">
             <div className="ticket-options">{event.ticketTypes?.some(t=>isNumberedUnit(t)&&!t.retiredForSales)&&<button type="button" className="ticket-option" onClick={()=>{setSeatingCategory(null);setSeatingRequest(n=>n+1)}}>Escolher unidade por categoria e número</button>}
+              {referral&&access.status==='loading'&&<p role="status">Consultando os ingressos deste link…</p>}
+              {referral&&(access.status==='unavailable'||access.status==='error')&&<p role="alert">Não foi possível usar este link de divulgação. <Link to={getEventPublicPath(event)+'#ingressos'}>Ver vendas do evento</Link></p>}
+              {referral&&access.status==='ready'&&event.ticketTypes.length===0&&<p>Este link ainda não tem ingressos disponíveis. <Link to={getEventPublicPath(event)+'#ingressos'}>Ver vendas do evento</Link></p>}
               {publicTicketOptions(event).map((ticket) => {
                 const selected = selectedTicket?.id === ticket.id
-                const release=publicTicketRelease(event,ticket,releaseNow)
-                const soldOut=soldOutCelebration(event,ticket,releaseNow,release)
+                const release=publicTicketRelease(fullEvent,ticket,releaseNow)
+                const soldOut=soldOutCelebration(fullEvent,ticket,releaseNow,release)
                 return (
                   <button key={ticket.id} data-highlight={ticket.highlight||undefined} disabled={!!soldOut||!!release||(!requiredUnitCategory(event,ticket)&&!getRemaining(event, ticket)) || !event.published || event.archived} className={`ticket-option ${selected ? 'selected' : ''} ${ticketHighlightLabel(ticket)?'ticket-highlighted':''} ${release?'ticket-upcoming':''} ${soldOut?'ticket-sold-out':''}`} onClick={() => choose(ticket)}>
                     {!soldOut&&ticket.highlight!=='soldout'&&ticketHighlightLabel(ticket)&&<span className="ticket-highlight-ribbon">{ticketHighlightLabel(ticket)}</span>}

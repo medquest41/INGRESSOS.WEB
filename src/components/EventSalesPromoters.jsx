@@ -1,8 +1,11 @@
 import {useEffect,useState} from 'react'
 import {eventSales,eventSalesLink,eventSalesMoney,eventSalesNetwork,commissionLabel} from '../services/eventSalesPromoters'
 import {parseEventSalesPercent,validateEventSalesTiers} from '../utils/eventSalesTiers'
+import {whatsappUrl} from '../utils/experience'
+import EventSalesTicketPermissions from './EventSalesTicketPermissions'
+import EventSalesMonthlyAdmin from './EventSalesMonthlyAdmin'
 import './EventSalesPromoters.css'
-export function SalesLink({url,label='Link de divulgação',copyLabel='Copiar link'}){
+export function SalesLink({url,label='Link de divulgação',copyLabel='Copiar link',whatsappText}){
  const [message,setMessage]=useState('')
  async function copyLink(){
   try{await navigator.clipboard.writeText(url);setMessage('Link copiado!')}
@@ -10,7 +13,10 @@ export function SalesLink({url,label='Link de divulgação',copyLabel='Copiar li
  }
  return <div className="event-sales-link">
   <label>{label}<input readOnly value={url} onFocus={e=>e.target.select()}/></label>
-  <button type="button" className="primary-small" onClick={copyLink}>{copyLabel}</button>
+  <div className="event-sales-link-actions">
+   <button type="button" className="primary-small" onClick={copyLink}>{copyLabel}</button>
+   {whatsappText&&<a className="ghost-btn" href={whatsappUrl(`${whatsappText}\n${url}`)} target="_blank" rel="noopener noreferrer">Compartilhar no WhatsApp</a>}
+  </div>
   <p role="status">{message}</p>
  </div>
 }
@@ -25,13 +31,15 @@ export function EventSalesTierTerms({tiers}) {
  </div>
 }
 
-export function SalesFigures({row}) {
- const tiers=row.commission_tiers||[]
+export function SalesFigures({row,showOverview=true}) {
+ const monthly=row.monthly_commissions
+ const tiers=monthly?[]:row.commission_tiers||[]
  const currentRate=tiers.findLast(tier=>tier.units<=row.tickets)?.rateBps||row.commission_value
  const nextTier=tiers.find(tier=>tier.units>row.tickets)
  return <>
-  <div className="event-sales-figures"><span>Ingressos confirmados<strong>{row.tickets}</strong></span><span>Vendas confirmadas<strong>{eventSalesMoney(row.sales_cents)}</strong></span><span>Comissão apurada<strong>{eventSalesMoney(row.commission_cents)}</strong></span></div>
-  {row.network_levels?.length>0&&<details className="event-sales-bonus">
+  {showOverview&&<div className="event-sales-figures"><span>{monthly?'Ingressos confirmados no mês':'Ingressos confirmados'}<strong>{row.tickets}</strong></span><span>Vendas confirmadas<strong>{eventSalesMoney(row.sales_cents)}</strong></span><span>{monthly?'Comissão própria no mês':'Comissão apurada'}<strong>{eventSalesMoney(row.commission_cents)}</strong></span></div>}
+  {showOverview&&monthly&&<p>Bônus do mês <strong>{eventSalesMoney(row.network_bonus_cents)}</strong></p>}
+  {showOverview&&!monthly&&row.network_levels?.length>0&&<details className="event-sales-bonus">
    <summary>Bônus por indicar promotores • {eventSalesMoney(row.network_bonus_cents)}</summary>
    <ul>{row.network_levels.map(level=><li key={level.level}>
     {level.level===1?'1º nível · Promotores que indicou':'2º nível · Promotores indicados por eles'}
@@ -43,7 +51,7 @@ export function SalesFigures({row}) {
    <p>Faixa atual <strong>{formatRate(currentRate)}</strong>{nextTier&&<span> • Próxima meta em {nextTier.units.toLocaleString('pt-BR')} unidades para chegar a {formatRate(nextTier.rateBps)}</span>}</p>
    <details><summary>Ver faixas de comissão</summary><EventSalesTierTerms tiers={tiers}/></details>
   </>}
-  <details><summary>Vendas e comissões</summary>{row.orders?.length?row.orders.map(order=><p key={order.id}>Pedido {order.id.slice(0,8)} • {new Date(order.createdAt).toLocaleString('pt-BR')}<br/>{({approved:'Confirmado',pending:'Aguardando pagamento',cancelled:'Cancelado',refunded:'Estornado'})[order.status]||order.status} • {order.quantity} ingresso(s) • Comissão: {eventSalesMoney(order.commissionCents)}</p>):<p>Nenhuma venda atribuída a este link.</p>}</details>
+  <details><summary>{monthly?'Histórico dos pedidos do link':'Vendas e comissões'}</summary>{row.orders?.length?row.orders.map(order=><p key={order.id}>Pedido {order.id.slice(0,8)} • {new Date(order.createdAt).toLocaleString('pt-BR')}<br/>{({approved:'Confirmado',pending:'Aguardando pagamento',cancelled:'Cancelado',refunded:'Estornado'})[order.status]||order.status} • {order.quantity} ingresso(s){!monthly&&' • Comissão de '+eventSalesMoney(order.commissionCents)}</p>):<p>Nenhuma venda atribuída a este link.</p>}</details>
  </>
 }
 
@@ -119,6 +127,7 @@ function PromoterTierChanges({eventId,row,onReload,disabled}){
   {needsReload?<button type="button" className="ghost-btn" disabled={busy||disabled} onClick={()=>{setBusy(true);setError('');void reload().finally(()=>setBusy(false))}}>Atualizar faixas</button>:
    draft?<form onSubmit={submit} aria-label="Editar faixas de comissão">
     <h3>Editar faixas</h3>
+    {row.monthly_agreement&&<p>Estas faixas valem para o promotor fora das condições mensais do evento.</p>}
     <p>Comissão inicial <strong>{formatRate(row.commission_value)}</strong>. As novas faixas valem para vendas confirmadas após o aceite. O total de vendas já confirmadas entra na contagem das metas.</p>
     <TierEditor rows={draft.rows} onChange={update=>setDraft(current=>({...current,rows:update(current.rows)}))} disabled={busy||disabled}/>
     {draft.rows.length===0&&<p>Sem faixas, as próximas vendas recebem a comissão inicial após o aceite.</p>}
@@ -134,7 +143,7 @@ function PromoterTierChanges({eventId,row,onReload,disabled}){
  </div>
 }
 
-export default function EventSalesPromoters({event}){
+export default function EventSalesPromoters({event,isPrimaryAdmin=false}){
  const [rows,setRows]=useState([]),[error,setError]=useState(''),[loading,setLoading]=useState(true),[available,setAvailable]=useState(false),[busy,setBusy]=useState(false),[name,setName]=useState(''),[mode,setMode]=useState('percent'),[value,setValue]=useState(''),[invite,setInvite]=useState(''),[search,setSearch]=useState('')
  const [tierRows,setTierRows]=useState([])
  const [requests,setRequests]=useState([])
@@ -194,6 +203,7 @@ export default function EventSalesPromoters({event}){
   {error&&<p className="auth-error" role="alert">{error}</p>}
   {requestError&&<p className="auth-error" role="alert">{requestError}</p>}
   {requestNotice&&<p role="status">{requestNotice}</p>}
+  {isPrimaryAdmin&&<><EventSalesTicketPermissions event={event} promoters={rows}/><EventSalesMonthlyAdmin eventId={event.id}/></>}
   {requests.length>0&&<section className="event-sales-tier-editor" aria-labelledby="event-sales-network-requests">
    <h3 id="event-sales-network-requests">Pedidos de promotores indicados</h3>
    <p>Ao preparar o convite, você define a comissão do novo promotor. O bônus de 0,5% por nível é um valor adicional sobre as vendas dele e vale por até dois níveis.</p>
@@ -222,7 +232,7 @@ export default function EventSalesPromoters({event}){
    const salesUrl=row.registered&&row.active?eventSalesLink(row.event_slug||row.event_id,row.referral_secret):''
    return <details className="event-sales-person" key={row.id}>
     <summary><strong>{row.invited_name}</strong> • {row.registered?'Cadastrado':'Convite pendente'} • Comissão apurada de {eventSalesMoney(row.commission_cents)}</summary>
-    <p>{commissionLabel(row)} • {row.active?'Indicações ativadas':'Indicações desativadas'}</p>
+    <p>{row.monthly_agreement?'Programa mensal · '+(row.monthly_agreement.accepted?'Aceito':'Aguardando aceite'):commissionLabel(row)} • {row.active?'Indicações ativadas':'Indicações desativadas'}</p>
     {!row.registered&&row.invite_secret&&<SalesLink url={location.origin+'/convite-divulgador/'+row.invite_secret} label="Convite para cadastro"/>}
     {salesUrl&&<SalesLink url={salesUrl} label="Link de vendas" copyLabel="Copiar link de vendas"/>}
     {row.active&&row.registered&&(row.event_published===false||row.event_archived)&&<p>O link de vendas fica disponível enquanto o evento estiver publicado e aberto.</p>}

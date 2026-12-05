@@ -1,0 +1,77 @@
+.event-sales-permissions {
+  margin: 20px 0;
+  padding: 16px;
+  border: 1px solid #54765e;
+  border-radius: 16px;
+}
+
+.event-sales-permissions > summary {
+  font-weight: 700;
+}
+
+.event-sales-permissions > p {
+  margin: 12px 0;
+}
+
+.event-sales-permissions-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+}
+
+.event-sales-permissions-bulk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #54765e70;
+  border-radius: 12px;
+}
+
+.event-sales-permissions-list {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event-sales-permissions-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(86px, auto);
+  align-items: end;
+  gap: 12px;
+  padding: 12px 14px;
+  background: #102a1e;
+  border: 1px solid #54765e70;
+  border-radius: 12px;
+}
+
+.event-sales-permissions-row > div {
+  display: grid;
+  gap: 5px;
+  align-self: center;
+  overflow-wrap: anywhere;
+}
+
+.event-sales-permissions-row > div > span {
+  font-size: 0.875rem;
+}
+
+.event-sales-permissions-row .permission-allowed { color: #a4f6c4; }
+.event-sales-permissions-row .permission-blocked { color: #ffb6ae; }
+.event-sales .event-sales-permissions-bulk label,
+.event-sales .event-sales-permissions-row label { min-inline-size: 0; margin: 0; }
+.event-sales-permissions-row > button,
+.event-sales-permissions-bulk > button { min-height: 48px; }
+.event-sales-permissions-row > p,
+.event-sales-permissions-bulk > p { grid-column: 1 / -1; margin: 0; }
+
+@media (max-width: 720px) {
+  .event-sales-permissions-row,
+  .event-sales-permissions-filters,
+  .event-sales-permissions-bulk { grid-template-columns: minmax(0, 1fr); }
+  .event-sales-permissions-row > button,
+  .event-sales-permissions-bulk > button { justify-self: start; }
+}

@@ -25,6 +25,7 @@ async function mockApi(page,{role='cliente',price=0,error=false,owner=false,sign
    return send([{id:eventId,slug:'reveillon-exclusive-2027',title:base.title,published:true,archived:false,organization_id:org,fee_rate:0.1,details:{...base,...eventDetails,...(eventWhatsapp?{whatsapp:eventWhatsapp}:{})},organizations:{name:'Empresa A'},ticket_types:[{id:batch,event_id:eventId,name:'Pista',sector:'Pista',batch:'1º lote',type:'individual',...ticketDetails,capacity:5,price_cents:price,active:true,position:0,sequential:false}]}])
   }
   if(p==='/rest/v1/rpc/catalog_stock')return send([{id:batch,remaining:5-orders.length,open:true}])
+  if(p==='/rest/v1/rpc/event_sales_restricted_tickets')return send({available:true,blocked_ticket_ids:[]})
   if(p==='/rest/v1/orders')return send(logged?orders:[])
   if(p==='/rest/v1/rpc/quote_order'){
    const subtotal=price*Number(body.units)/100,discount=body.coupon_code==='PROMO'?subtotal*.1:0,fee=(subtotal-discount)*.1
@@ -418,6 +419,83 @@ test('event promoter reviews and accepts the exact progressive commission tiers'
  expect(accepted).toBe(true)
 })
 
+test('personal monthly team shows only each member’s viewer bonus and accepts displayed terms',async({page})=>{
+ await page.setViewportSize({width:390,height:844})
+ await mockApi(page)
+ await reviewedLegal(page)
+ await program(page)
+ const memberId=randomUUID(), policyId=randomUUID(), directId=randomUUID()
+ const salesToken=randomUUID(), networkToken=randomUUID()
+ const terms={own:[{units:1,rateBps:1000},{units:50,rateBps:2500}],first:[{units:1,rateBps:100},{units:15,rateBps:500}],second:[{units:1,rateBps:50}],rewards:[{units:50,title:'Combo de Jack'}]}
+ let accepted=false
+ const months=[]
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
+  const request=route.request().postDataJSON()
+  if(request.action==='accept_monthly'){
+   expect(request.payload).toEqual({id:memberId,policyId,terms,accepted:true})
+   accepted=true
+   return route.fulfill({json:{ok:true}})
+  }
+  expect(request.action).toBe('mine')
+  const month=request.payload.month||'2026-11'
+  months.push(month)
+  return route.fulfill({json:[{
+   id:memberId,event_id:eventId,event_title:'Virada de teste',event_slug:'reveillon-exclusive-2027',active:true,event_published:true,registered:true,
+   commission_mode:'percent',commission_value:1000,tickets:100,sales_cents:999999,commission_cents:999999,
+   orders:[{id:randomUUID(),createdAt:'2026-11-07T13:00:00Z',status:'approved',quantity:1,commissionCents:999999}],
+   commission_tiers:[{units:5,rateBps:1500}],referral_secret:salesToken,network_token:networkToken,
+   network_members:[
+    {id:directId,parent_id:memberId,name:'Júlia Ramos',level:1,tickets:15,bonus_cents:480,rate_bps:500,commission_cents:999999,email:'private@example.test'},
+    {id:randomUUID(),parent_id:directId,name:'César Lima',level:2,tickets:7,bonus_cents:122,rate_bps:50},
+    {id:randomUUID(),parent_id:memberId,name:'Marina Dias',level:1,tickets:0,bonus_cents:0,rate_bps:100,next_units:15},
+   ],
+   network_levels:[{level:1,tickets:15,bonus_cents:480},{level:2,tickets:7,bonus_cents:122}],network_bonus_cents:602,
+   monthly_terms:terms,monthly_agreement:{id:policyId,terms,accepted,effectiveFrom:'2026-11'},
+   monthly_commissions:{month,tickets:44,sales_cents:110000,own_cents:11000,first_cents:480,second_cents:122,total_cents:11602,pending_cents:0,available_cents:11602,paid_cents:0,own_rate_bps:1000},
+  }]})
+ })
+
+ await login(page,'cliente','/promotores')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ const sales=page.getByRole('region',{name:'Vendas de ingressos por evento'})
+ const team=sales.getByRole('region',{name:'Minha equipe no evento'})
+ await expect(team.getByText('novembro de 2026',{exact:true})).toBeVisible()
+ await expect(team.getByText(/R\$\s*110,00/)).toBeVisible()
+ await expect(team.getByText(/R\$\s*6,02/)).toBeVisible()
+ await expect(sales.getByText(/R\$\s*9\.999,99|private@example\.test|Faixa atual/)).toHaveCount(0)
+ await expect(team.getByRole('progressbar',{name:/Combo de Jack.*44 de 50/})).toHaveAttribute('value','44')
+ await expect(team.getByText('Faltam 6 unidades')).toBeVisible()
+ const proposal=team.getByRole('form',{name:'Proposta de comissão mensal'})
+ await proposal.getByText('Como funciona',{exact:true}).click()
+ await expect(proposal.getByText('Até 35% somando as comissões.')).toBeVisible()
+ const accept=proposal.getByRole('button',{name:'Aceitar condições mensais'})
+ await expect(accept).toBeDisabled()
+ await proposal.getByRole('checkbox').check()
+ await accept.click()
+ await expect(proposal).toHaveCount(0)
+ expect(accepted).toBe(true)
+
+ await expect(team.getByText('César Lima',{exact:true})).toBeHidden()
+ await team.getByText('Indicações de Júlia Ramos',{exact:false}).click()
+ await expect(team.getByText('César Lima',{exact:true})).toBeVisible()
+ await team.getByRole('searchbox',{name:'Buscar promotor'}).fill('cesar')
+ await expect(team.getByText('Júlia Ramos',{exact:true})).toBeVisible()
+ await expect(team.getByText('César Lima',{exact:true})).toBeVisible()
+ await expect(team.getByText('Marina Dias',{exact:true})).toHaveCount(0)
+
+ const referral=sales.getByRole('region',{name:'Indicar novos promotores'})
+ await referral.getByRole('button',{name:'Gerar link de indicação'}).click()
+ const shareLinks=sales.getByRole('link',{name:'Compartilhar no WhatsApp',exact:true})
+ await expect(shareLinks).toHaveCount(2)
+ expect(new URL(await shareLinks.first().getAttribute('href')).searchParams.get('text')).toContain(`ep=${salesToken}`)
+ expect(new URL(await shareLinks.last().getAttribute('href')).searchParams.get('text')).toContain(`/indicacao-promotor/${networkToken}`)
+
+ await sales.getByLabel('Mês da apuração').fill('2026-10')
+ await expect(team.getByText('outubro de 2026',{exact:true})).toBeVisible()
+ expect(months).toContain('2026-10')
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+})
+
 test('referred applicant signs in, requests participation and follows the approved private invitation',async({page})=>{
  await mockApi(page)
  await reviewedLegal(page)
@@ -563,4 +641,61 @@ test('existing promoter accepts the displayed revision and keeps the same sales 
  await expect(page.getByText(/Faixa atual/)).toContainText('15%')
  await expect(page.getByLabel('Link de divulgação')).toHaveValue(new RegExp('ep='+salesToken))
  expect(accepted).toBe(true)
+})
+
+test('buyer cannot open a blocked ticket through the promoter link and normal sales remain visible',async({page})=>{
+ await mockApi(page,{price:6000})
+ await reviewedLegal(page)
+ await program(page)
+ const token=randomUUID()
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_restricted_tickets',route=>{
+  expect(route.request().postDataJSON()).toEqual({target_event:eventId,token})
+  return route.fulfill({json:{available:true,blocked_ticket_ids:[batch]}})
+ })
+ await page.goto('/evento/reveillon-exclusive-2027?ep='+token+'#ingressos')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ await expect(page.getByText('Este link ainda não tem ingressos disponíveis.')).toBeVisible()
+ await expect(page.locator('.ticket-option')).toHaveCount(0)
+ await page.goto('/checkout?'+new URLSearchParams({event:eventId,ticket:batch,ep:token,q:'1'}))
+ await expect(page.getByRole('heading',{name:'Este ingresso não está disponível pelo link deste promotor.'})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Compra rápida sem conta'})).toHaveCount(0)
+ await page.goto('/evento/reveillon-exclusive-2027#ingressos')
+ await expect(page.locator('.ticket-option').filter({hasText:'Pista'})).toBeVisible()
+})
+
+test('new promoter reads and accepts exact monthly terms while joining',async({page})=>{
+ await mockApi(page)
+ await reviewedLegal(page)
+ await program(page)
+ const secret=randomUUID(), policyId=randomUUID()
+ const terms={
+  own:[{units:0,rateBps:1000},{units:100,rateBps:2500}],
+  first:[{units:0,rateBps:0},{units:7,rateBps:100}],
+  second:[{units:0,rateBps:0},{units:10,rateBps:100}],
+  rewards:[{units:50,title:'Combo de Jack'}],
+ }
+ let joined=false
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_invite_info',route=>route.fulfill({json:{
+  eventId,eventTitle:'Virada de teste',name:'Gabi',available:true,mode:'percent',value:1000,
+  monthlyAgreement:{id:policyId,terms},
+ }}))
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
+  const {action,payload}=route.request().postDataJSON()
+  if(action==='join'){
+   expect(payload).toEqual({secret,accepted:true,monthlyPolicyId:policyId,monthlyTerms:terms})
+   joined=true
+   return route.fulfill({json:{ok:true}})
+  }
+  return route.fulfill({json:joined?[{id:policyId,event_id:eventId,event_title:'Virada de teste',commission_mode:'percent',commission_value:1000}]:[]})
+ })
+ await login(page,'cliente','/convite-divulgador/'+secret)
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ await expect(page.getByText('Até 35% somando as comissões.')).toBeVisible()
+ await expect(page.getByText(/50 unidades · Combo de Jack/)).toBeVisible()
+ const submit=page.getByRole('button',{name:'Aceitar convite e gerar meu link'})
+ await expect(submit).toBeDisabled()
+ await page.getByRole('checkbox',{name:/Li e aceito as condições/}).check()
+ await submit.click()
+ await expect(page.getByText(/Você já está cadastrado neste evento/)).toBeVisible()
+ expect(joined).toBe(true)
 })

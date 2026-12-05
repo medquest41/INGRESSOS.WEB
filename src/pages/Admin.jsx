@@ -625,7 +625,7 @@ export default function Admin() {
           </>
         )}
 
-        {tab === 'event_promoters' && selectedEvent && canManageEvents && <EventSalesPromoters key={selectedEvent.id} event={selectedEvent}/>}
+        {tab === 'event_promoters' && selectedEvent && canManageEvents && <EventSalesPromoters key={selectedEvent.id} event={selectedEvent} isPrimaryAdmin={isPrimaryAdmin}/>}
         {tab === 'event_team' && selectedEvent && canManageEvents && <EventCheckinTeam key={selectedEvent.id} event={selectedEvent}/> }
         {tab === 'team' && canManageTeam && (
           <>

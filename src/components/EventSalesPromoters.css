@@ -13,3 +13,4 @@
 .event-sales-tier-actions{display:flex;flex-wrap:wrap;gap:10px}
 .event-sales-tier-pending{padding:14px;margin-bottom:12px;border:1px solid #ad8c5866;border-radius:14px;background:#332b193d}
 .event-sales-tier-pending>p{margin:0}
+.event-sales-link-actions{display:flex;flex-wrap:wrap;gap:10px}

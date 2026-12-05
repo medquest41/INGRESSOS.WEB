@@ -8,7 +8,8 @@ create function auth.uid() returns uuid language sql stable as $$select nullif(c
 create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,is_anonymous boolean default false);
 create table profiles(id uuid primary key,role text,active boolean,organization_id uuid);
 create table events(id uuid primary key,organization_id uuid,title text,slug text,published boolean not null default true,archived boolean default false);
-create table orders(id uuid primary key,user_id uuid,event_id uuid references events(id),source text,status text,quantity integer,subtotal_cents bigint,discount_cents bigint default 0,payment_review boolean default false,created_at timestamptz default now(),total_cents integer,payment_id text,test_archived_at timestamptz);
+create table ticket_types(id uuid primary key,event_id uuid not null references events(id));
+create table orders(id uuid primary key,user_id uuid,event_id uuid references events(id),ticket_type_id uuid references ticket_types(id),source text,status text,quantity integer,subtotal_cents bigint,discount_cents bigint default 0,payment_review boolean default false,created_at timestamptz default now(),total_cents integer,payment_id text,test_archived_at timestamptz);
 create table payments(order_id uuid references orders(id),provider text,provider_id text unique,status text,amount_cents integer,currency text);
 create table refunds(order_id uuid references orders(id),amount_cents integer,status text);
 create table order_status_history(order_id uuid references orders(id),to_status text,created_at timestamptz);`)
@@ -253,12 +254,12 @@ const anaNetwork=await recruit(ana,'Ana',pedroNetwork)
 await identity(maria)
 await assert.rejects(()=>net('request',{token:anaNetwork.network_token,name:'Maria novamente'}))
 
-async function networkOrder({number,seller,netAmount,payer=buyer,verified=true,status='approved'}){
+async function networkOrder({number,seller,netAmount,quantity=1,payer=buyer,verified=true,status='approved'}){
  const id='40000000-0000-4000-8000-'+String(number).padStart(12,'0')
  const paymentId='mp-network-'+number
  const total=netAmount+1000
  await db.exec('reset role')
- await db.query(`insert into orders(id,event_id,user_id,source,status,quantity,subtotal_cents,discount_cents,total_cents,payment_id) values ($1,$2,$3,$4,$5,1,$6,200,$7,$8)`,[id,networkEvent,payer,'event-promoter:'+seller.referral_secret,status,netAmount+200,total,paymentId])
+ await db.query(`insert into orders(id,event_id,user_id,source,status,quantity,subtotal_cents,discount_cents,total_cents,payment_id) values ($1,$2,$3,$4,$5,$9,$6,200,$7,$8)`,[id,networkEvent,payer,'event-promoter:'+seller.referral_secret,status,netAmount+200,total,paymentId,quantity])
  if(verified){
   await db.query(`insert into payments values($1,'mercadopago',$2,'approved',$3,'BRL')`,[id,paymentId,total])
   await db.query(`insert into order_status_history values($1,'approved',now())`,[id])
@@ -420,4 +421,128 @@ assert.equal(verifiedAfterEdit.orders.find(order=>order.id===unverified).commiss
 assert.equal(verifiedAfterEdit.commission_cents,7600)
 assert.equal((await myNetworkRow(maria)).network_bonus_cents,100)
 
-await db.close();console.log('PASS: authorization, attribution, two-level referrals, tier changes, and preserved historical commissions.')
+await db.exec('reset role')
+for(const path of [
+ '036_event_sales_ticket_permissions.sql','037_event_sales_monthly_policy.sql',
+ '038_event_sales_monthly_calculation.sql','039_event_sales_monthly_dashboard.sql',
+]){
+ const migration=await readFile(new URL('../supabase/migrations/'+path,import.meta.url),'utf8')
+ await db.exec(migration)
+ await db.exec(migration)
+}
+async function service(name,action,payload){
+ return (await db.query(`select public.${name}($1,$2::jsonb) as data`,[action,JSON.stringify(payload)])).rows[0].data
+}
+const permissions=(action,payload)=>service('event_sales_ticket_permissions_api',action,payload)
+const monthlyConfig=(action,payload)=>service('event_sales_monthly_config',action,payload)
+const monthlyReport=(action,payload)=>service('event_sales_monthly_report',action,payload)
+const [roomA,roomB,unrelated]=[1,2,3].map(n=>'50000000-0000-4000-8000-'+String(n).padStart(12,'0'))
+await db.query('insert into ticket_types values ($1,$4),($2,$4),($3,$5)',[roomA,roomB,unrelated,networkEvent,editEvent])
+await identity(owner)
+await rpc('toggle',{eventId:networkEvent,id:rootNetwork.id,active:true})
+await assert.rejects(()=>permissions('set_event_rule',{eventId:networkEvent,ticketId:roomA,allowed:false}))
+await identity(platformOwner)
+await assert.rejects(()=>permissions('set_event_rule',{eventId:networkEvent,ticketIds:[roomA,unrelated],allowed:false}))
+await permissions('set_event_rule',{eventId:networkEvent,ticketIds:[roomA,roomB],allowed:false})
+await permissions('set_promoter_rule',{eventId:networkEvent,ticketId:roomA,promoterId:rootNetwork.id,allowed:true})
+await identity('','anon')
+const permitted=(await db.query('select event_sales_restricted_tickets($1,$2) as data',[networkEvent,rootNetwork.referral_secret])).rows[0].data
+assert.deepEqual(permitted,{available:true,blocked_ticket_ids:[roomB]})
+async function permittedOrder(number,ticket,seller){
+ const id='40000000-0000-4000-8000-'+String(number).padStart(12,'0')
+ await db.exec('reset role')
+ return db.query(`insert into orders(id,event_id,ticket_type_id,user_id,source,status,quantity,subtotal_cents)
+   values($1,$2,$3,$4,$5,'pending',1,1000)`,[id,networkEvent,ticket,buyer,seller?'event-promoter:'+seller.referral_secret:null])
+}
+await permittedOrder(501,roomA,rootNetwork)
+await assert.rejects(()=>permittedOrder(502,roomB,rootNetwork),/não está disponível pelo link/)
+await assert.rejects(()=>permittedOrder(503,roomA,mariaNetwork),/não está disponível pelo link/)
+await permittedOrder(504,roomB,null)
+await identity(platformOwner)
+await permissions('set_promoter_rule',{eventId:networkEvent,ticketId:roomA,promoterId:rootNetwork.id,allowed:null})
+await assert.rejects(()=>permittedOrder(505,roomA,rootNetwork),/não está disponível pelo link/)
+
+await identity(owner)
+await assert.rejects(()=>monthlyConfig('get',{eventId:networkEvent}))
+await identity(platformOwner)
+const termsMonthly=(await monthlyConfig('get',{eventId:networkEvent})).defaultTerms
+assert.deepEqual(termsMonthly.rewards,[{units:50,title:'Combo de Jack'}])
+await assert.rejects(()=>monthlyConfig('save',{eventId:networkEvent,terms:{...termsMonthly,first:[{units:0,rateBps:501}]}}))
+const firstPolicy=(await monthlyConfig('save',{eventId:networkEvent,terms:termsMonthly})).current
+const month=firstPolicy.effective_month.slice(0,7)
+const nextPolicy=(await monthlyConfig('save',{eventId:networkEvent,terms:{...termsMonthly,rewards:[{units:60,title:'Combo especial'}]}})).future
+assert.ok(nextPolicy.effective_month>firstPolicy.effective_month)
+for(const [user,seller] of [[bruno,rootNetwork],[maria,mariaNetwork],[pedro,pedroNetwork],[ana,anaNetwork]]){
+ await identity(user)
+ const proposal=(await rpc('mine',{month})).find(r=>r.id===seller.id).monthly_agreement
+ assert.equal(proposal.id,firstPolicy.id)
+ assert.equal(proposal.accepted,false)
+ await assert.rejects(()=>rpc('accept_monthly',{id:seller.id,policyId:firstPolicy.id,terms:{},accepted:true}))
+ await rpc('accept_monthly',{id:seller.id,policyId:firstPolicy.id,terms:termsMonthly,accepted:true})
+ const accepted=(await rpc('mine',{month})).find(r=>r.id===seller.id).monthly_agreement
+ assert.equal(accepted.accepted,true)
+}
+await networkOrder({number:511,seller:rootNetwork,netAmount:29000,quantity:29})
+let lifetime=(await myNetworkRow(bruno))
+assert.equal(lifetime.monthly_commissions.own_cents,2900)
+await networkOrder({number:512,seller:rootNetwork,netAmount:1000,quantity:1})
+await networkOrder({number:513,seller:mariaNetwork,netAmount:70000,quantity:7})
+const latestPedro=await networkOrder({number:514,seller:pedroNetwork,netAmount:50000,quantity:50})
+await networkOrder({number:515,seller:anaNetwork,netAmount:100000,quantity:100})
+lifetime=await myNetworkRow(bruno)
+assert.equal(lifetime.monthly_commissions.own_cents,4500)
+assert.equal(lifetime.monthly_commissions.first_cents,700)
+assert.equal(lifetime.monthly_commissions.second_cents,2500)
+assert.equal(lifetime.monthly_commissions.pending_cents,7700)
+assert.equal(lifetime.monthly_commissions.available_cents,0)
+assert.deepEqual(lifetime.network_members.map(r=>[r.name,r.level,r.tickets,r.rate_bps]),[['Maria',1,7,100],['Pedro',2,50,500]])
+const ann=await myNetworkRow(ana),ped=await myNetworkRow(pedro),mar=await myNetworkRow(maria)
+assert.equal(ann.monthly_commissions.own_cents,25000)
+assert.equal(ped.monthly_commissions.first_cents,5000)
+assert.equal(mar.monthly_commissions.second_cents,5000)
+await assert.rejects(()=>monthlyReport('report',{eventId:networkEvent,month}))
+await identity(platformOwner)
+const report=await monthlyReport('report',{eventId:networkEvent,month})
+assert.equal(report.closed,false)
+assert.ok(report.gross_total_cents>report.net_ticket_cents)
+assert.equal(report.revenue_cents,report.net_ticket_cents-report.commission_cents)
+assert.deepEqual(report.rewards.map(r=>r.name).sort(),['Ana','Pedro'])
+await assert.rejects(()=>monthlyReport('record_payment',{
+ eventId:networkEvent,promoterId:rootNetwork.id,month,amountCents:1,reference:'Em aberto',
+ requestId:'80000000-0000-4000-8000-000000000011',
+}),/mês encerrar/)
+await db.exec('reset role')
+await db.query(`insert into refunds values($1,51000,'approved')`,[latestPedro])
+const afterRefund=await myNetworkRow(bruno)
+assert.equal(afterRefund.monthly_commissions.second_cents,0)
+assert.equal(afterRefund.legacy_commissions.bonus_cents,50)
+
+// Exercise historical reconciliation with a closed-month fixture in the same network.
+await db.exec('reset role')
+const closedPolicy=(await db.query(`insert into event_sales_monthly_policies(event_id,terms,effective_from,effective_month,created_by,created_at)
+ select $1,$2::jsonb,m.at_date::timestamp at time zone 'America/Sao_Paulo',m.at_date,$3,m.at_date::timestamp at time zone 'America/Sao_Paulo'
+ from (select (date_trunc('month',now() at time zone 'America/Sao_Paulo')-interval '1 month')::date at_date) m
+ returning id,to_char(effective_month,'YYYY-MM') as month,effective_from`,[networkEvent,JSON.stringify(termsMonthly),platformOwner])).rows[0]
+await db.query(`insert into event_sales_monthly_acceptances(policy_id,promoter_id,accepted_by,accepted_at) values($1,$2,$3,$4)`,[
+ closedPolicy.id,rootNetwork.id,bruno,closedPolicy.effective_from,
+])
+const oldMonthlyOrder=await networkOrder({number:516,seller:rootNetwork,netAmount:20000,quantity:20})
+await db.query(`update order_status_history set created_at=$2::timestamptz+interval '12 days' where order_id=$1`,[oldMonthlyOrder,closedPolicy.effective_from])
+await identity(platformOwner)
+const reportBeforePayment=await monthlyReport('report',{eventId:networkEvent,month:closedPolicy.month,promoterId:rootNetwork.id})
+assert.equal(reportBeforePayment.closed,true)
+assert.equal(reportBeforePayment.rows[0].available_cents,2000)
+const payout={
+ eventId:networkEvent,promoterId:rootNetwork.id,month:closedPolicy.month,amountCents:800,reference:'PIX-SINTETICO-1',
+ requestId:'80000000-0000-4000-8000-000000000012',
+}
+const paid=await monthlyReport('record_payment',payout)
+assert.equal((await monthlyReport('record_payment',payout)).id,paid.id)
+await assert.rejects(()=>monthlyReport('record_payment',{...payout,reference:'pix-sintetico-1',requestId:'80000000-0000-4000-8000-000000000013'}),/comprovante já está registrado/)
+await assert.rejects(()=>monthlyReport('record_payment',{...payout,amountCents:1201,reference:'Outro comprovante',requestId:'80000000-0000-4000-8000-000000000014'}),/excede o saldo/)
+const reportAfterPayment=await monthlyReport('report',{eventId:networkEvent,month:closedPolicy.month,promoterId:rootNetwork.id})
+assert.equal(reportAfterPayment.rows[0].available_cents,1200)
+assert.equal(reportAfterPayment.rows[0].paid_cents,800)
+assert.equal(reportAfterPayment.history.length,1)
+
+await db.close();console.log('PASS: permissions, editable agreements, ticket restrictions, two-level monthly commissions, rewards, and refunds.')

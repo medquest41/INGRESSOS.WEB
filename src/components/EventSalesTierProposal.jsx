@@ -30,7 +30,7 @@ export default function EventSalesTierProposal({ row, onRefresh }) {
   }
 
   return <form className="event-sales-tier-editor" aria-label="Proposta de faixas de comissão" onSubmit={accept}>
-    <h4>Proposta de faixas de comissão</h4>
+    <h4>{row.monthly_agreement?'Proposta de faixas fora do programa mensal':'Proposta de faixas de comissão'}</h4>
     <p>Até você aceitar, valem as condições atuais. As novas faixas se aplicam aos próximos pagamentos confirmados. As vendas confirmadas anteriores contam para as metas e mantêm a comissão apurada.</p>
     <p>Comissão inicial de <strong>{(row.commission_value / 100).toLocaleString('pt-BR')}%</strong> sobre os ingressos, após descontos e sem a taxa da plataforma.</p>
     {proposal.tiers.length
