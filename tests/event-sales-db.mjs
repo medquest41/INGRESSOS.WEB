@@ -7,7 +7,8 @@ await db.exec(`create role anon;create role authenticated;create schema auth;gra
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
 create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,is_anonymous boolean default false);
 create table profiles(id uuid primary key,role text,active boolean,organization_id uuid);
-create table events(id uuid primary key,organization_id uuid,title text,slug text,published boolean not null default true,archived boolean default false);
+create table organizations(id uuid primary key,active boolean not null default true);
+create table events(id uuid primary key,organization_id uuid,title text,slug text,published boolean not null default true,archived boolean default false,details jsonb not null default '{}');
 create table ticket_types(id uuid primary key,event_id uuid not null references events(id));
 create table orders(id uuid primary key,user_id uuid,event_id uuid references events(id),ticket_type_id uuid references ticket_types(id),source text,status text,quantity integer,subtotal_cents bigint,discount_cents bigint default 0,payment_review boolean default false,created_at timestamptz default now(),total_cents integer,payment_id text,test_archived_at timestamptz);
 create table payments(order_id uuid references orders(id),provider text,provider_id text unique,status text,amount_cents integer,currency text);
@@ -18,6 +19,7 @@ const owner='10000000-0000-4000-8000-000000000001',bruno='10000000-0000-4000-800
 const platformOwner='10000000-0000-4000-8000-000000000004',otherAdmin='10000000-0000-4000-8000-000000000005'
 await db.query(`insert into auth.users(id,email,email_confirmed_at) values ($1,'owner@example.test',now()),($2,'bruno@example.test',now()),($3,'buyer@example.test',now()),($4,'ingressosaltatemporada@gmail.com',now()),($5,'admin@example.test',now())`,[owner,bruno,buyer,platformOwner,otherAdmin])
 await db.query(`insert into profiles values ($1,'organizador',true,$6),($2,'cliente',true,null),($3,'cliente',true,null),($4,'admin',true,null),($5,'admin',true,null)`,[owner,bruno,buyer,platformOwner,otherAdmin,org])
+await db.query('insert into organizations(id) values($1)',[org])
 await db.query(`insert into events(id,organization_id,title,slug) values ($1,$3,'Evento A','evento-a'),($2,$3,'Evento B','evento-b')`,[event,other,org])
 async function identity(id,role='authenticated'){await db.exec('reset role');await db.query(`select set_config('request.jwt.claim.sub',$1,false)`,[id]);await db.exec('set role '+role)}
 async function rpc(action,payload={}){return (await db.query('select public.event_sales_promoters_api($1,$2::jsonb) as data',[action,JSON.stringify(payload)])).rows[0].data}
@@ -48,7 +50,8 @@ await rpc('join',{secret:separate.invite,accepted:true})
 await db.exec('reset role')
 for(const [migration,name] of [
  ['017_legal_documents_acceptances.sql','legal_is_owner'],
- ['020_promoter_program.sql','promoter_require_owner']
+ ['020_promoter_program.sql','promoter_require_owner'],
+ ['020_promoter_program.sql','promoter_event_date']
 ]){
  const source=await readFile(new URL('../supabase/migrations/'+migration,import.meta.url),'utf8')
  const definition=source.match(new RegExp('create function public\\.'+name+'\\([\\s\\S]*?\\$\\$;'))?.[0]
@@ -254,12 +257,12 @@ const anaNetwork=await recruit(ana,'Ana',pedroNetwork)
 await identity(maria)
 await assert.rejects(()=>net('request',{token:anaNetwork.network_token,name:'Maria novamente'}))
 
-async function networkOrder({number,seller,netAmount,quantity=1,payer=buyer,verified=true,status='approved'}){
+async function networkOrder({number,seller,netAmount,quantity=1,payer=buyer,verified=true,status='approved',eventId=networkEvent}){
  const id='40000000-0000-4000-8000-'+String(number).padStart(12,'0')
  const paymentId='mp-network-'+number
  const total=netAmount+1000
  await db.exec('reset role')
- await db.query(`insert into orders(id,event_id,user_id,source,status,quantity,subtotal_cents,discount_cents,total_cents,payment_id) values ($1,$2,$3,$4,$5,$9,$6,200,$7,$8)`,[id,networkEvent,payer,'event-promoter:'+seller.referral_secret,status,netAmount+200,total,paymentId,quantity])
+ await db.query(`insert into orders(id,event_id,user_id,source,status,quantity,subtotal_cents,discount_cents,total_cents,payment_id) values ($1,$2,$3,$4,$5,$9,$6,200,$7,$8)`,[id,eventId,payer,'event-promoter:'+seller.referral_secret,status,netAmount+200,total,paymentId,quantity])
  if(verified){
   await db.query(`insert into payments values($1,'mercadopago',$2,'approved',$3,'BRL')`,[id,paymentId,total])
   await db.query(`insert into order_status_history values($1,'approved',now())`,[id])
@@ -424,12 +427,20 @@ assert.equal((await myNetworkRow(maria)).network_bonus_cents,100)
 await db.exec('reset role')
 for(const path of [
  '036_event_sales_ticket_permissions.sql','037_event_sales_monthly_policy.sql',
- '038_event_sales_monthly_calculation.sql','039_event_sales_monthly_dashboard.sql',
+ '038_event_sales_monthly_calculation.sql','039_event_sales_monthly_dashboard.sql','040_event_sales_licensees.sql',
 ]){
  const migration=await readFile(new URL('../supabase/migrations/'+path,import.meta.url),'utf8')
  await db.exec(migration)
  await db.exec(migration)
 }
+const legacyRoster=await myNetworkRow(bruno)
+assert.deepEqual(legacyRoster.network_members.map(r=>[r.name,r.level,r.tickets,r.bonus_cents]),[
+ ['Maria',1,1,50],['Pedro',2,0,0],
+])
+assert.ok(legacyRoster.network_members.every(r=>Object.keys(r).length===7))
+await identity(owner)
+assert.ok((await rpc('list',{eventId:networkEvent})).every(row=>row.network_members==null))
+await db.exec('reset role')
 async function service(name,action,payload){
  return (await db.query(`select public.${name}($1,$2::jsonb) as data`,[action,JSON.stringify(payload)])).rows[0].data
 }
@@ -545,4 +556,115 @@ assert.equal(reportAfterPayment.rows[0].available_cents,1200)
 assert.equal(reportAfterPayment.rows[0].paid_cents,800)
 assert.equal(reportAfterPayment.history.length,1)
 
-await db.close();console.log('PASS: permissions, editable agreements, ticket restrictions, two-level monthly commissions, rewards, and refunds.')
+await db.exec('reset role')
+for(const migration of ['041_event_sales_next_event_goals.sql','042_event_sales_initial_rate.sql']){
+ const sql=await readFile(new URL('../supabase/migrations/'+migration,import.meta.url),'utf8')
+ await db.exec(sql)
+ await db.exec(sql)
+}
+
+const phaseEvents=Array.from({length:5},(_,index)=>'20000000-0000-4000-8000-'+String(index+81).padStart(12,'0'))
+const [olderEvent,qualifyingEvent,upgradedEvent,zeroEvent,afterZeroEvent]=phaseEvents
+for(const [index,offset] of [-7,-4,-3,-2,7].entries()){
+ const title=`Fase ${index}`
+ await db.query(`insert into events(id,organization_id,title,slug,details) values ($1,$2,$3,$3,
+   jsonb_build_object('date',((now() at time zone 'America/Sao_Paulo')::date+$4::integer)::text))`,[phaseEvents[index],org,title,offset])
+}
+const nextGoals=(action,payload)=>service('event_sales_next_event_goals_api',action,payload)
+const levels=[{units:15,bonusBps:200,levelName:'Prata'},{units:50,bonusBps:500,levelName:'Ouro'}]
+await identity(owner)
+await assert.rejects(()=>nextGoals('save',{eventId:olderEvent,goals:levels}),/Administrador Geral/)
+await identity(platformOwner)
+await assert.rejects(()=>nextGoals('save',{eventId:olderEvent,goals:[{units:15,bonusBps:2501}]}))
+assert.deepEqual((await nextGoals('save',{eventId:olderEvent,goals:levels})).goals,levels)
+assert.deepEqual((await nextGoals('get',{eventId:upgradedEvent})).goals,levels)
+
+async function createPhaseInvite(eventId){
+ await identity(owner)
+ return rpc('create',{eventId,name:'Bruno',mode:'percent',value:1000})
+}
+async function getPhase(eventId){
+ await identity(bruno)
+ return (await rpc('mine',{month})).find(row=>row.event_id===eventId)
+}
+async function enrollPhase(eventId){
+ const enrollment=await createPhaseInvite(eventId)
+ await identity(bruno)
+ await rpc('join',{secret:enrollment.invite,accepted:true})
+ return getPhase(eventId)
+}
+for(const [eventId,quantity,number] of [[olderEvent,50,601],[qualifyingEvent,15,602]]){
+ const seller=await enrollPhase(eventId)
+ await networkOrder({number,seller,quantity,eventId,netAmount:1000*quantity})
+}
+await identity(platformOwner)
+const phasePolicy=(await monthlyConfig('save',{eventId:upgradedEvent,terms:termsMonthly})).current
+const phaseInvite=await createPhaseInvite(upgradedEvent)
+await identity(bruno)
+const phasePreview=(await db.query('select public.event_sales_invite_info($1) as data',[phaseInvite.invite])).rows[0].data.monthlyAgreement
+assert.equal(phasePreview.startingRateBps,1200)
+assert.equal(phasePreview.bonusBps,200)
+assert.equal(phasePreview.levelName,'Prata')
+const joinPhase={secret:phaseInvite.invite,accepted:true,monthlyPolicyId:phasePolicy.id,monthlyTerms:termsMonthly}
+await assert.rejects(()=>rpc('join',joinPhase),/comissão inicial ou o bônus mudou/)
+await rpc('join',{...joinPhase,expectedStartingRateBps:1200,expectedBonusBps:200})
+let phaseRow=await getPhase(upgradedEvent)
+assert.equal(phaseRow.monthly_agreement.bonusBps,200)
+assert.equal(phaseRow.monthly_commissions.starting_rate_bps,1200)
+assert.equal(phaseRow.monthly_commissions.level_name,'Prata')
+assert.deepEqual(phaseRow.next_event_levels,levels)
+for(const [number,quantity,commission] of [[603,29,3480],[604,1,5100],[605,70,25000]]){
+ await networkOrder({number,seller:phaseRow,quantity,eventId:upgradedEvent,netAmount:1000*quantity})
+ phaseRow=await getPhase(upgradedEvent)
+ assert.equal(phaseRow.monthly_commissions.own_cents,commission)
+}
+assert.equal(phaseRow.next_event_progress_units,100)
+
+await enrollPhase(zeroEvent)
+await identity(platformOwner)
+await monthlyConfig('save',{eventId:afterZeroEvent,terms:termsMonthly})
+const laterInvite=await createPhaseInvite(afterZeroEvent)
+await identity(bruno)
+const resetPreview=(await db.query('select public.event_sales_invite_info($1) as data',[laterInvite.invite])).rows[0].data.monthlyAgreement
+assert.equal(resetPreview.startingRateBps,1000)
+assert.equal(resetPreview.bonusBps,0)
+await rpc('join',{secret:laterInvite.invite,accepted:true,monthlyPolicyId:resetPreview.id,monthlyTerms:resetPreview.terms})
+
+const earlyEvents=['20000000-0000-4000-8000-000000000086','20000000-0000-4000-8000-000000000087']
+const [earlyEvent,overlappingEvent]=earlyEvents
+for(const [index,eventId] of earlyEvents.entries()){
+ await db.exec('reset role')
+ await db.query(`insert into events(id,organization_id,title,slug,details) values ($1,$2,$3,$3,
+   jsonb_build_object('date',((now() at time zone 'America/Sao_Paulo')::date+$4::integer)::text))`,[eventId,org,`Antecipa ${index}`,14+index*7])
+ await identity(platformOwner)
+ await monthlyConfig('save',{eventId,terms:termsMonthly})
+}
+for(const eventId of [overlappingEvent,earlyEvent]){
+ const invitation=await createPhaseInvite(eventId)
+ await identity(bruno)
+ const preview=(await db.query('select public.event_sales_invite_info($1) as data',[invitation.invite])).rows[0].data.monthlyAgreement
+ assert.equal(preview.bonusBps,0)
+ await rpc('join',{secret:invitation.invite,accepted:true,monthlyPolicyId:preview.id,monthlyTerms:preview.terms})
+}
+await networkOrder({number:606,seller:await getPhase(afterZeroEvent),quantity:15,eventId:afterZeroEvent,netAmount:15000})
+await networkOrder({number:607,seller:await getPhase(earlyEvent),quantity:1,eventId:earlyEvent,netAmount:1000})
+await db.query(`update events set details=jsonb_build_object('date',((now() at time zone 'America/Sao_Paulo')::date-1)::text) where id=$1`,[afterZeroEvent])
+const earlyRow=await getPhase(earlyEvent)
+assert.equal(earlyRow.monthly_agreement.bonusAvailable,true)
+assert.equal(earlyRow.monthly_agreement.bonusBps,200)
+assert.equal(earlyRow.monthly_commissions.own_cents,100)
+assert.equal((await getPhase(overlappingEvent)).monthly_agreement.bonusAvailable,false)
+const confirmBonus={id:earlyRow.id,policyId:earlyRow.monthly_agreement.id,terms:termsMonthly,accepted:true,expectedStartingRateBps:1200,expectedBonusBps:200}
+await assert.rejects(()=>rpc('accept_monthly',{...confirmBonus,expectedBonusBps:500}),/comissão inicial ou o bônus mudou/)
+await rpc('accept_monthly',confirmBonus)
+await rpc('accept_monthly',confirmBonus)
+assert.equal((await getPhase(earlyEvent)).monthly_commissions.own_cents,120)
+await identity(platformOwner)
+await nextGoals('save',{eventId:earlyEvent,goals:[{units:15,bonusBps:700}]})
+assert.equal((await getPhase(earlyEvent)).monthly_agreement.bonusBps,200)
+await db.exec('reset role')
+await db.query('update events set published=false where id=$1',[earlyEvent])
+assert.equal((await getPhase(overlappingEvent)).monthly_agreement.bonusBps,0)
+assert.equal((await myNetworkRow(maria)).monthly_commissions.second_cents,5000)
+
+await db.close();console.log('PASS: ticket restrictions, two-level commissions, rewards, refunds, and next-event performance levels.')

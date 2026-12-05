@@ -4,15 +4,16 @@ import {parseEventSalesPercent,validateEventSalesTiers} from '../utils/eventSale
 import {whatsappUrl} from '../utils/experience'
 import EventSalesTicketPermissions from './EventSalesTicketPermissions'
 import EventSalesMonthlyAdmin from './EventSalesMonthlyAdmin'
+import CommissionTierClipboard from './CommissionTierClipboard'
 import './EventSalesPromoters.css'
-export function SalesLink({url,label='Link de divulgação',copyLabel='Copiar link',whatsappText}){
+export function SalesLink({url,label='Link de divulgação',copyLabel='Copiar link',whatsappText,hideLabel=false}){
  const [message,setMessage]=useState('')
  async function copyLink(){
   try{await navigator.clipboard.writeText(url);setMessage('Link copiado!')}
   catch{setMessage('Selecione e copie o endereço acima.')}
  }
  return <div className="event-sales-link">
-  <label>{label}<input readOnly value={url} onFocus={e=>e.target.select()}/></label>
+  <label>{!hideLabel&&label}<input aria-label={hideLabel?label:undefined} readOnly value={url} onFocus={e=>e.target.select()}/></label>
   <div className="event-sales-link-actions">
    <button type="button" className="primary-small" onClick={copyLink}>{copyLabel}</button>
    {whatsappText&&<a className="ghost-btn" href={whatsappUrl(`${whatsappText}\n${url}`)} target="_blank" rel="noopener noreferrer">Compartilhar no WhatsApp</a>}
@@ -55,7 +56,7 @@ export function SalesFigures({row,showOverview=true}) {
  </>
 }
 
-function TierEditor({rows,onChange,disabled}){
+function TierFields({rows,onChange,validate,disabled}){
  function addTier(){
   const tier={id:crypto.randomUUID(),units:'',rate:''}
   onChange(current=>[...current,tier])
@@ -63,9 +64,14 @@ function TierEditor({rows,onChange,disabled}){
  function updateTier(id,field,value){
   onChange(current=>current.map(tier=>tier.id===id?{...tier,[field]:value}:tier))
  }
+ function applyTiers(pastedRows){
+  const nextRows=pastedRows.map(({units,rate})=>({id:crypto.randomUUID(),units,rate}))
+  onChange(()=>nextRows)
+ }
  return <fieldset className="event-sales-tier-editor" disabled={disabled}>
   <legend>Faixas de comissão (opcional)</legend>
   <p>Informe a quantidade de unidades e o percentual de cada faixa, ambos em ordem crescente. O novo percentual vale a partir da unidade que atinge a meta.</p>
+  <CommissionTierClipboard rows={rows} onApply={applyTiers} validate={validate} disabled={disabled}/>
   {rows.map((tier,index)=><div className="event-sales-tier-row" role="group" aria-label={`Faixa ${index+1}`} key={tier.id}>
    <label>A partir de (unidades)<input required inputMode="numeric" value={tier.units} onChange={e=>updateTier(tier.id,'units',e.target.value)}/></label>
    <label>Comissão da faixa (%)<input required inputMode="decimal" value={tier.rate} onChange={e=>updateTier(tier.id,'rate',e.target.value)}/></label>
@@ -129,7 +135,8 @@ function PromoterTierChanges({eventId,row,onReload,disabled}){
     <h3>Editar faixas</h3>
     {row.monthly_agreement&&<p>Estas faixas valem para o promotor fora das condições mensais do evento.</p>}
     <p>Comissão inicial <strong>{formatRate(row.commission_value)}</strong>. As novas faixas valem para vendas confirmadas após o aceite. O total de vendas já confirmadas entra na contagem das metas.</p>
-    <TierEditor rows={draft.rows} onChange={update=>setDraft(current=>({...current,rows:update(current.rows)}))} disabled={busy||disabled}/>
+    <TierFields rows={draft.rows} onChange={update=>setDraft(current=>({...current,rows:update(current.rows)}))}
+     validate={pastedRows=>validateEventSalesTiers(pastedRows,row.commission_value)} disabled={busy||disabled}/>
     {draft.rows.length===0&&<p>Sem faixas, as próximas vendas recebem a comissão inicial após o aceite.</p>}
     <div className="event-sales-tier-actions">
      <button className="primary-small" disabled={busy||disabled}>{busy?'Enviando…':'Enviar proposta'}</button>
@@ -223,7 +230,8 @@ export default function EventSalesPromoters({event,isPrimaryAdmin=false}){
     {percentage?<label>Comissão (%)<input required inputMode="decimal" value={value} onChange={e=>setValue(e.target.value)}/></label>:<label>Comissão por ingresso (R$)<input required type="number" min="0.01" step="0.01" value={value} onChange={e=>setValue(e.target.value)}/></label>}
    </div>
    <p>Percentual calculado sobre o valor dos ingressos após descontos, sem taxa da plataforma. O valor fixo é por unidade vendida. Uma mesa ou camarote corresponde a uma unidade. A comissão é limitada ao valor líquido dos ingressos do pedido.</p>
-   {percentage&&<TierEditor rows={tierRows} onChange={setTierRows} disabled={busy}/>}
+   {percentage&&<TierFields rows={tierRows} onChange={setTierRows}
+    validate={pastedRows=>validateEventSalesTiers(pastedRows,value.trim()?parseEventSalesPercent(value):0)} disabled={busy}/>}
    <button className="primary-small" disabled={busy||loading||!available}>{busy?'Preparando...':selectedRequest?'Liberar convite da indicação':'Gerar convite do promotor'}</button>
   </form>
   {invite&&<SalesLink url={invite} label="Convite para cadastrar o promotor"/>}

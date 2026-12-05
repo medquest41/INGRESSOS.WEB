@@ -23,3 +23,26 @@ export function validateEventSalesTiers(rows, baseBps) {
     return { units, rateBps }
   })
 }
+
+const commissionTierLine = /^(\d+)(?:[ \t]+(?:ingressos?|unidades?))?(?:\s*[-–—=;:|,]\s*|\s+)\+?(\d+(?:[.,]\d{1,2})?)\s*(?:%|p\.?\s*p\.?)?(?:[;|\t]\s*(.+))?$/i
+
+export function parseCommissionTierText(text, mode = 'tiers') {
+  return text.split(/\r\n?|\n/).flatMap((line, index) => {
+    if (!line.trim()) return []
+    const fields = line.trim().match(commissionTierLine)
+    if (!fields || (fields[3] && mode !== 'goals')) {
+      throw Error(`Confira a linha ${index + 1}. Informe a quantidade e o percentual no formato do exemplo.`)
+    }
+    const [, units, rate, label] = fields
+    return [{ units, rate: rate.replace('.', ','), ...(label ? { label: label.trim() } : {}) }]
+  })
+}
+
+export function formatCommissionTierText(rows, mode = 'tiers') {
+  const suffix = mode === 'goals' ? ' p.p.' : '%'
+  return rows.map(({ units, rate, label }) => {
+    const columns = [String(units).trim(), String(rate).trim().replace('.', ',') + suffix]
+    if (mode === 'goals' && label?.trim()) columns.push(label.trim().replace(/\r\n?|\n/g, ' '))
+    return columns.join('\t')
+  }).join('\n')
+}

@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react'
-import { ChevronDown, Coins, Gift, Search, Sparkles, Ticket, Users, Workflow } from 'lucide-react'
+import { ChevronDown, Coins, Gift, Medal, Search, Sparkles, Ticket, Users, Workflow } from 'lucide-react'
 import { eventSales, eventSalesMoney } from '../services/eventSalesPromoters'
 import './EventSalesTeam.css'
 
@@ -7,6 +7,7 @@ const number = new Intl.NumberFormat('pt-BR')
 const monthName = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 const asCount = value => Math.max(0, Number(value) || 0)
 const formatPercent = bps => `${number.format(Number(bps) / 100)}%`
+const formatBonus = bps => `+${number.format(Number(bps) / 100)} p.p.`
 const normalizeName = value => String(value || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR')
 
 function formatMonth(month) {
@@ -41,7 +42,7 @@ function TeamMember({ member }) {
     </div>
     <dl className="event-sales-team-member-figures">
       <div><dt>Unidades confirmadas</dt><dd>{number.format(units)}</dd></div>
-      <div><dt>Meu bônus</dt><dd>{eventSalesMoney(member.bonus_cents)}{member.rate_bps != null && <small> · {formatPercent(member.rate_bps)}</small>}</dd></div>
+      <div><dt>Bônus para você</dt><dd>{eventSalesMoney(member.bonus_cents)}{member.rate_bps != null && <small> · {formatPercent(member.rate_bps)}</small>}</dd></div>
     </dl>
     {remaining > 0 && <div className="event-sales-team-next">
       <small>Faltam {number.format(remaining)} {remaining === 1 ? 'unidade' : 'unidades'} para a próxima faixa.</small>
@@ -53,8 +54,9 @@ function TeamMember({ member }) {
   </article>
 }
 
-export function EventSalesMonthlyTerms({ terms, open }) {
-  const plans = [['Minhas vendas', terms.own], ['Bônus do 1º nível', terms.first], ['Bônus do 2º nível', terms.second]]
+export function EventSalesMonthlyTerms({ terms, open, ownBonusBps = 0 }) {
+  const ownTiers = terms.own?.map(tier=>({ ...tier, rateBps:Math.min(2500,tier.rateBps+ownBonusBps) }))
+  const plans = [['Minhas vendas', ownTiers], ['Bônus do 1º nível', terms.first], ['Bônus do 2º nível', terms.second]]
   return <details className="event-sales-team-rules" open={open}>
     <summary><Sparkles size={19} aria-hidden="true"/>Como funciona</summary>
     <div className="event-sales-team-rules-content">
@@ -76,12 +78,24 @@ export function EventSalesMonthlyTerms({ terms, open }) {
   </details>
 }
 
+export function EventSalesStartingRate({ rateBps, bonusBps, levelName }) {
+  if (!(bonusBps > 0)) return null
+  return <div className="event-sales-team-level-unlock">
+    <Medal size={24} aria-hidden="true"/>
+    <div>
+      <strong>{levelName || 'Nível conquistado'} · {formatBonus(bonusBps)}</strong>
+      <p>Você começa com {formatPercent(rateBps)} neste evento. O adicional vale em todas as suas faixas de venda própria deste evento, até 25%. A meta é recalculada para o próximo.</p>
+    </div>
+  </div>
+}
+
 function MonthlyAgreement({ memberId, agreement, onRefresh }) {
   const [accepted, setAccepted] = useState(false)
   const [busy, setBusy] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState('')
   const effectiveMonth = formatMonth(String(agreement.effectiveFrom || '').slice(0, 7))
+  const title = agreement.bonusAvailable ? 'Adicional disponível para este evento' : 'Proposta de comissão mensal'
 
   async function accept(event) {
     event.preventDefault()
@@ -89,7 +103,14 @@ function MonthlyAgreement({ memberId, agreement, onRefresh }) {
     setBusy(true)
     setError('')
     try {
-      await eventSales('accept_monthly', { id: memberId, policyId: agreement.id, terms: agreement.terms, accepted: true })
+      await eventSales('accept_monthly', {
+        id: memberId,
+        policyId: agreement.id,
+        terms: agreement.terms,
+        accepted: true,
+        ...(agreement.startingRateBps != null ? { expectedStartingRateBps: agreement.startingRateBps } : {}),
+        ...(agreement.bonusBps != null ? { expectedBonusBps: agreement.bonusBps } : {}),
+      })
       setSubmitted(true)
       onRefresh?.()
     } catch (err) {
@@ -99,16 +120,17 @@ function MonthlyAgreement({ memberId, agreement, onRefresh }) {
     }
   }
 
-  return <form className="event-sales-team-agreement" aria-label="Proposta de comissão mensal" onSubmit={accept}>
-    <h5>Proposta de comissão mensal</h5>
+  return <form className="event-sales-team-agreement" aria-label={title} onSubmit={accept}>
+    <h5>{title}</h5>
     {effectiveMonth && <p>Vigência a partir de {effectiveMonth}.</p>}
-    <EventSalesMonthlyTerms terms={agreement.terms || {}}/>
+    <EventSalesStartingRate rateBps={agreement.startingRateBps} bonusBps={agreement.bonusBps} levelName={agreement.levelName}/>
+    <EventSalesMonthlyTerms terms={agreement.terms || {}} ownBonusBps={agreement.bonusBps || 0}/>
     {submitted
       ? <p role="status">Aceite registrado.</p>
       : <>
         <label className="check16"><input type="checkbox" checked={accepted} disabled={busy} onChange={event => setAccepted(event.target.checked)}/>Li e aceito estas condições de comissão mensal.</label>
         {error && <p className="auth-error" role="alert">{error}</p>}
-        <button className="primary-small" type="submit" disabled={!accepted || busy}>{busy ? 'Aceitando…' : 'Aceitar condições mensais'}</button>
+        <button className="primary-small" type="submit" disabled={!accepted || busy}>{busy ? 'Aceitando…' : agreement.bonusAvailable ? 'Confirmar adicional' : 'Aceitar condições mensais'}</button>
       </>}
   </form>
 }
@@ -136,7 +158,21 @@ function MonthlyRewards({ rewards, units }) {
   </section>
 }
 
-export default function EventSalesTeam({ row, onRefresh }) {
+function NextEventLevels({ levels, units }) {
+  return <section className="event-sales-team-rewards">
+    <h5><Medal size={20} aria-hidden="true"/>Níveis para o próximo evento</h5>
+    <p>Você tem {number.format(units)} unidades confirmadas neste evento. A maior meta atingida define o adicional de vendas próprias no próximo evento do mesmo organizador.</p>
+    <ul>{levels.map(level=>{
+      const reached = units >= level.units
+      return <li key={level.units} className={reached ? 'event-sales-team-reward-unlocked' : ''}>
+        <div><strong>{level.levelName || `Meta de ${number.format(level.units)} unidades`}</strong><span>{formatBonus(level.bonusBps)} {reached ? '· Meta atingida' : `· Faltam ${number.format(level.units-units)}`}</span></div>
+        <progress max={level.units} value={Math.min(units,level.units)} aria-label={`${level.levelName||'Nível'} · ${number.format(units)} de ${number.format(level.units)} unidades`}/>
+      </li>
+    })}</ul>
+  </section>
+}
+
+export default function EventSalesTeam({ row, onRefresh, licenseListId }) {
   const headingId = useId()
   const [search, setSearch] = useState('')
   const members = useMemo(() => Array.isArray(row.network_members) ? row.network_members : [], [row.network_members])
@@ -167,24 +203,29 @@ export default function EventSalesTeam({ row, onRefresh }) {
     }
   })
   const ownCents = monthly?.own_cents ?? row.commission_cents
-  const ownNext = terms?.own?.find(tier=>tier.units>ownUnits)
+  const startingRate = monthly?.starting_rate_bps || 0
+  const bonusBps = monthly?.bonus_bps || 0
+  const ownRate = Math.max(monthly?.own_rate_bps || 0, startingRate)
+  const ownNext = terms?.own?.find(tier=>tier.units>ownUnits && Math.min(2500,tier.rateBps+bonusBps)>ownRate)
   const levelTotal = levels.reduce((total, level) => total + Number(level.bonus), 0)
   const teamCents = monthly ? levelTotal : (row.network_bonus_cents ?? levelTotal)
 
-  return <section className="event-sales-team" aria-labelledby={headingId}>
+  return <section id={licenseListId} className="event-sales-team" aria-labelledby={headingId} tabIndex={-1}>
     <header className="event-sales-team-heading">
       <Users size={22} aria-hidden="true"/>
-      <h4 id={headingId}>Minha equipe no evento</h4>
+      <h4 id={headingId}>Meus licenciados</h4>
       {period && <span>{period}</span>}
     </header>
-    {agreement && !agreement.accepted && <MonthlyAgreement key={agreement.id} memberId={row.id} agreement={agreement} onRefresh={onRefresh}/>}
+    {agreement && (!agreement.accepted || agreement.bonusAvailable) && <MonthlyAgreement key={`${agreement.id}/${Boolean(agreement.bonusAvailable)}`} memberId={row.id} agreement={agreement} onRefresh={onRefresh}/>}
+    {bonusBps>0 && <EventSalesStartingRate rateBps={startingRate} bonusBps={bonusBps} levelName={monthly.level_name}/>}
     <dl className="event-sales-team-summary">
       <div className="event-sales-team-stat">
         <dt><Ticket size={17} aria-hidden="true"/>Minhas vendas</dt>
         <dd className="event-sales-team-stat-amount">{number.format(ownUnits)}<small> unidades confirmadas</small></dd>
         <dd className="event-sales-team-stat-line">Valor das vendas <strong>{eventSalesMoney(ownSalesCents)}</strong></dd>
         <dd className="event-sales-team-stat-line">Minha comissão <strong>{eventSalesMoney(ownCents)}</strong></dd>
-        {monthly?.own_rate_bps != null && <dd className="event-sales-team-stat-line">Minha faixa <strong>{formatPercent(monthly.own_rate_bps)}</strong></dd>}
+        {monthly?.own_rate_bps != null && <dd className="event-sales-team-stat-line">Minha faixa <strong>{formatPercent(ownRate)}</strong></dd>}
+        {startingRate>0 && <dd className="event-sales-team-stat-line">Comissão inicial conquistada <strong>{formatPercent(startingRate)}</strong></dd>}
         {monthly&&ownNext&&<dd className="event-sales-team-next">
           <small>Próxima faixa em {number.format(ownNext.units)} unidades</small>
           <progress max={ownNext.units} value={ownUnits} aria-label="Progresso para a próxima faixa das minhas vendas"/>
@@ -213,8 +254,9 @@ export default function EventSalesTeam({ row, onRefresh }) {
       <summary>Comissões das condições anteriores</summary>
       <p>Vendas próprias <strong>{eventSalesMoney(row.legacy_commissions.own_cents)}</strong> · Bônus da equipe <strong>{eventSalesMoney(row.legacy_commissions.bonus_cents)}</strong></p>
     </details>}
-    {terms && <EventSalesMonthlyTerms terms={terms}/>}
+    {terms && <EventSalesMonthlyTerms terms={terms} ownBonusBps={bonusBps}/>}
     {monthly && terms?.rewards?.length > 0 && <MonthlyRewards rewards={terms.rewards} units={ownUnits}/>}
+    {row.next_event_levels?.length>0 && <NextEventLevels levels={row.next_event_levels} units={asCount(row.next_event_progress_units)}/>}
 
     <div className="event-sales-team-roster">
       <h5>Promotores da minha equipe</h5>

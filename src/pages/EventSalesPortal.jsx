@@ -5,7 +5,7 @@ import { eventSales, eventSalesLink, inviteInfo, commissionLabel } from '../serv
 import { EventSalesTierTerms, SalesFigures, SalesLink } from '../components/EventSalesPromoters'
 import EventSalesNetwork from '../components/EventSalesNetwork'
 import EventSalesTierProposal from '../components/EventSalesTierProposal'
-import EventSalesTeam, { EventSalesMonthlyTerms } from '../components/EventSalesTeam'
+import EventSalesTeam, { EventSalesMonthlyTerms, EventSalesStartingRate } from '../components/EventSalesTeam'
 
 function EventPromoterInvite({ info, secret, destination, member, registered, onJoin }) {
   const [accepted, setAccepted] = useState(false)
@@ -24,7 +24,12 @@ function EventPromoterInvite({ info, secret, destination, member, registered, on
         secret,
         accepted: true,
         ...(info.acceptanceTerms ? { acceptanceTerms: info.acceptanceTerms } : {}),
-        ...(agreement ? { monthlyPolicyId: agreement.id, monthlyTerms: agreement.terms } : {}),
+        ...(agreement ? {
+          monthlyPolicyId: agreement.id,
+          monthlyTerms: agreement.terms,
+          ...(agreement.startingRateBps != null ? { expectedStartingRateBps: agreement.startingRateBps } : {}),
+          ...(agreement.bonusBps != null ? { expectedBonusBps: agreement.bonusBps } : {}),
+        } : {}),
       })
       onJoin()
     } catch (err) {
@@ -38,7 +43,8 @@ function EventPromoterInvite({ info, secret, destination, member, registered, on
   return <section className="admin-panel">
     <h2>{info.name}, divulgue {info.eventTitle}</h2>
     {agreement ? <>
-      <EventSalesMonthlyTerms terms={agreement.terms} open/>
+      <EventSalesStartingRate rateBps={agreement.startingRateBps} bonusBps={agreement.bonusBps} levelName={agreement.levelName}/>
+      <EventSalesMonthlyTerms terms={agreement.terms} ownBonusBps={agreement.bonusBps || 0} open/>
       <details><summary>Comissão fora do programa mensal</summary><p>{initialCommission}.</p><EventSalesTierTerms tiers={info.tiers}/></details>
     </> : <><p>Comissão de {initialCommission}.</p><EventSalesTierTerms tiers={info.tiers}/></>}
     <p>O organizador é responsável pelo pagamento. Pedidos cancelados, estornados, em revisão ou compras feitas pela sua própria conta não geram comissão. Uma mesa ou camarote conta como uma unidade.</p>
@@ -93,14 +99,15 @@ export default function EventSalesPortal() {
       {rows.map(row => {
         const salesUrl = row.active ? eventSalesLink(row.event_slug||row.event_id,row.referral_secret) : ''
         const showTeam = Array.isArray(row.network_members)||row.monthly_commissions||row.monthly_agreement
+        const licenseListId = showTeam ? `meus-licenciados-${row.id}` : undefined
         return <section className="admin-panel" key={row.id}>
           <h2>{row.event_title}</h2>
           <p>{!row.monthly_terms&&`${commissionLabel(row)} • `}{row.active?'Ativo':'Novas indicações desativadas'}</p>
           {salesUrl&&<SalesLink url={salesUrl} whatsappText={`Bora para ${row.event_title}? Veja os ingressos disponíveis pelo link.`}/>}
-          {showTeam&&<EventSalesTeam row={row} onRefresh={refresh}/>}
+          <EventSalesNetwork row={row} licenseListId={licenseListId}/>
+          {showTeam&&<EventSalesTeam row={row} onRefresh={refresh} licenseListId={licenseListId}/>}
           <SalesFigures row={row} showOverview={!showTeam}/>
           {row.pending_tier_change&&<EventSalesTierProposal key={row.pending_tier_change.id} row={row} onRefresh={refresh}/>}
-          <EventSalesNetwork row={row}/>
           <Link className="ghost-btn" to={'/promotores?'+new URLSearchParams({event:row.event_id})}>Ver no meu painel</Link>
         </section>
       })}

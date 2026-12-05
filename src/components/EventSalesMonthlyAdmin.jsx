@@ -1,12 +1,14 @@
 import {useEffect,useRef,useState} from 'react'
 import {eventSalesMoney,eventSalesMonthlyConfig,eventSalesMonthlyReport} from '../services/eventSalesPromoters'
 import {parseEventSalesPercent} from '../utils/eventSalesTiers'
+import CommissionTierClipboard from './CommissionTierClipboard'
+import EventSalesNextEventGoals from './EventSalesNextEventGoals'
 import './EventSalesMonthlyAdmin.css'
 
 const groups=[
- {key:'own',label:'Vendas próprias',limit:2500},
- {key:'first',label:'Equipe · 1º nível',limit:500},
- {key:'second',label:'Equipe · 2º nível',limit:500},
+ {key:'own',label:'Vendas próprias',limit:2500,example:'0; 10%\n30; 15%'},
+ {key:'first',label:'Equipe · 1º nível',limit:500,example:'0; 0%\n7; 1%'},
+ {key:'second',label:'Equipe · 2º nível',limit:500,example:'0; 0%\n10; 1%'},
 ]
 const timeZone='America/Sao_Paulo'
 const periodFormat=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'})
@@ -60,20 +62,27 @@ function positiveUnits(value){
  return units
 }
 
+function monthlyTierRows(rows,label,limit){
+ if(!rows.length||rows[0].units.trim()!=='0')throw Error('A lista precisa começar com a faixa inicial de 0 ingressos.')
+ if(rows.length>limit+1)throw Error('A lista excede a quantidade de faixas permitida.')
+ let lastUnits=-1
+ let lastRate=-1
+ return rows.map((row,index)=>{
+  const units=index===0?0:positiveUnits(row.units)
+  const rateBps=/^0(?:[.,]0{1,2})?$/.test(row.rate.trim())?0:parseEventSalesPercent(row.rate)
+  if(rateBps>limit||rateBps<=lastRate||units<=lastUnits)throw Error(`Confira as faixas crescentes de ${label.toLowerCase()} e o limite de ${percentText(limit)}%.`)
+  lastUnits=units
+  lastRate=rateBps
+  return {units,rateBps}
+ })
+}
+
+function withInitialTier(rows,initialTier){
+ return rows[0]?.units.trim()==='0'?rows:[initialTier,...rows]
+}
+
 function termsFromDraft(draft){
- const terms=Object.fromEntries(groups.map(({key,label,limit})=>{
-  let lastUnits=-1
-  let lastRate=-1
-  const rows=draft[key].map((row,index)=>{
-   const units=index===0?0:positiveUnits(row.units)
-   const rateBps=/^0(?:[.,]0{1,2})?$/.test(row.rate.trim())?0:parseEventSalesPercent(row.rate)
-   if(rateBps>limit||rateBps<=lastRate||units<=lastUnits)throw Error(`Confira as faixas crescentes de ${label.toLowerCase()} e o limite de ${percentText(limit)}%.`)
-   lastUnits=units
-   lastRate=rateBps
-   return {units,rateBps}
-  })
-  return [key,rows]
- }))
+ const terms=Object.fromEntries(groups.map(({key,label,limit})=>[key,monthlyTierRows(draft[key],label,limit)]))
  let lastReward=0
  terms.rewards=draft.rewards.map(row=>{
   const units=positiveUnits(row.units)
@@ -97,6 +106,10 @@ function MonthlyTermsForm({initial,onSave}){
   const row={id:crypto.randomUUID(),units:'',[field]:''}
   setDraft(current=>({...current,[group]:[...current[group],row]}))
  }
+ function replaceTiers(group,rows){
+  setDraft(current=>({...current,[group]:withInitialTier(rows,current[group][0]).map(({units,rate},index)=>({id:index,units,rate}))}))
+  setError('')
+ }
  async function submit(e){
   e.preventDefault()
   if(pending.current)return
@@ -108,7 +121,7 @@ function MonthlyTermsForm({initial,onSave}){
   finally{pending.current=false;setSaving(false)}
  }
  return <form className="event-sales-monthly-form" onSubmit={submit} noValidate>
-  {groups.map(({key,label,limit})=><details className="event-sales-monthly-level" key={key} open={key==='own'}>
+  {groups.map(({key,label,limit,example})=><details className="event-sales-monthly-level" key={key} open={key==='own'}>
    <summary>{label} · Limite {percentText(limit)}%</summary>
    <div>
     {draft[key].map((row,index)=><div className="event-sales-monthly-edit-row" key={row.id}>
@@ -117,6 +130,8 @@ function MonthlyTermsForm({initial,onSave}){
      {index>0&&<button type="button" className="ghost-btn" disabled={saving} onClick={()=>remove(key,row.id)} aria-label={`Remover faixa ${index+1} de ${label.toLowerCase()}`}>Remover</button>}
     </div>)}
     <button type="button" className="ghost-btn" disabled={saving||draft[key].length>=limit+1} onClick={()=>add(key,'rate')}>Adicionar faixa</button>
+    <CommissionTierClipboard rows={draft[key]} onApply={rows=>replaceTiers(key,rows)}
+     validate={rows=>monthlyTierRows(withInitialTier(rows,draft[key][0]),label,limit)} example={example} disabled={saving}/>
    </div>
   </details>)}
   <details className="event-sales-monthly-level">
@@ -301,6 +316,7 @@ export default function EventSalesMonthlyAdmin({eventId}){
    <summary>Regras da comissão mensal</summary>
    {policy&&<MonthlyConfig eventId={eventId}/>}
   </details>
+  <EventSalesNextEventGoals eventId={eventId}/>
   <details className="event-sales-monthly-panel" onToggle={e=>{if(e.currentTarget.open)setReport(true)}}>
    <summary>Relatório mensal de comissões</summary>
    {report&&<MonthlyReport eventId={eventId}/>}

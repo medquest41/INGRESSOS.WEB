@@ -24,6 +24,10 @@ export async function eventSalesMonthlyReport(action,payload){
  return await result(supabase.rpc('event_sales_monthly_report',{action,payload}))
 }
 
+export async function eventSalesNextEventGoals(action,payload){
+ return await result(supabase.rpc('event_sales_next_event_goals_api',{action,payload}))
+}
+
 export async function eventSalesRestrictedTickets(eventId,token){
  const response=await supabase.rpc('event_sales_restricted_tickets',{target_event:eventId,token})
  // During deployment the previous database still has no ticket restrictions.

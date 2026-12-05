@@ -1,0 +1,30 @@
+.commission-tier-clipboard {
+  min-inline-size: 0;
+  margin-block: 12px;
+}
+
+.commission-tier-clipboard-editor {
+  margin-block-start: 10px;
+  padding: 12px;
+  border: 1px solid #54765e90;
+  border-radius: 12px;
+  background: #0a2116;
+}
+
+.commission-tier-clipboard-editor label { margin-block: 0; }
+
+.commission-tier-clipboard-editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-inline-size: 0;
+  padding: 10px 12px;
+  border: 1px solid #587a63;
+  border-radius: 10px;
+  background: #102a1e;
+  color: #effff5;
+  font: inherit;
+  font-size: max(1rem, 16px);
+  resize: vertical;
+}
+
+.commission-tier-clipboard-editor p { margin-block: 8px 12px; }

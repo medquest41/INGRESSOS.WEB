@@ -46,8 +46,12 @@ async function mockApi(page,{role='cliente',price=0,error=false,owner=false,sign
  })
  return {calls,orders,profile}
 }
+async function dismissAccountWelcome(page){
+ const close=page.locator('dialog.account-welcome[open]').getByRole('button',{name:'Fechar boas-vindas',exact:true})
+ await page.addLocatorHandler(close,button=>button.evaluateAll(([visible])=>visible?.click()),{times:1})
+}
 async function login(page,role='cliente',destination='/ingressos'){
- await page.addLocatorHandler(page.getByRole('button',{name:'Fechar boas-vindas',exact:true}),button=>button.click(),{times:1})
+ await dismissAccountWelcome(page)
  await page.goto('/login?returnTo=%2Fpromotores')
  await page.getByLabel('E-mail',{exact:true}).fill(role==='admin'?'medquest41@gmail.com':'cliente@example.test')
  await page.getByLabel('Senha',{exact:true}).fill('Synthetic-Test-123')
@@ -63,10 +67,10 @@ async function reviewedLegal(page,ready=true){
 }
 
 const rate='70000000-0000-4000-8000-000000000001',token='a'.repeat(64)
-async function program(page,{enabled=true,profile=null,owner=false,validLink=true}={}){
+async function program(page,{enabled=true,profile=null,owner=false,validLink=true,rates=[]}={}){
  const state={calls:[],profile,enabled};
  const info=()=>({enabled:state.enabled,rateVersion:rate,firstRateBps:500,recurringRateBps:400,firstEvents:15})
- const dashboard=target=>({owner,program:info(),profile:state.profile,rates:[],promoters:owner&&!target?[{user_id:userId,display_name:'DJ Aurora',email:'dj@example.test',status:'approved'}]:[],referrals:profile?[{organization_id:org,name:'Organizador Indicado',created_at:'2026-10-01T12:00:00Z'}]:[],events:profile?[{id:eventId,title:'Evento Indicado',ordinal:16,rate_bps:400,commission_cents:400,reconciled_at:'2026-10-09T12:00:00Z',needs_reconciliation:false}]:[],entries:profile?[{id:'entry-1',event_id:eventId,revision:1,net_fee_cents:10000,commission_delta_cents:400,total_commission_cents:400,reason:'Apuração financeira concluída'}]:[],payments:[],balanceCents:400,audit:[],page:0})
+ const dashboard=target=>({owner,program:info(),profile:state.profile,rates,promoters:owner&&!target?[{user_id:userId,display_name:'DJ Aurora',email:'dj@example.test',status:'approved'}]:[],referrals:profile?[{organization_id:org,name:'Organizador Indicado',created_at:'2026-10-01T12:00:00Z'}]:[],events:profile?[{id:eventId,title:'Evento Indicado',ordinal:16,rate_bps:400,commission_cents:400,reconciled_at:'2026-10-09T12:00:00Z',needs_reconciliation:false}]:[],entries:profile?[{id:'entry-1',event_id:eventId,revision:1,net_fee_cents:10000,commission_delta_cents:400,total_commission_cents:400,reason:'Apuração financeira concluída'}]:[],payments:[],balanceCents:400,audit:[],page:0})
  await page.route('https://*.supabase.co/rest/v1/rpc/promoter_*',route=>{const method=route.request().url().split('/').at(-1),args=route.request().postDataJSON();state.calls.push({method,args});let data=null;
  if(method==='promoter_program_info')data=info();else if(method==='promoter_admin_directory')data={promoters:owner?[{user_id:userId,display_name:'DJ Aurora',name:'Pessoa Teste',cpf:'52998224725',created_at:'2026-10-01T12:00:00Z',email:'dj@example.test',status:'approved'}]:[]};else if(method==='promoter_dashboard')data=dashboard(args.target);else if(method==='promoter_link_info')data=validLink&&state.enabled?{valid:true,name:'DJ Aurora'}:null;else if(method==='promoter_apply')state.profile={...args,user_id:userId,status:'pending'};else if(method==='promoter_set_enabled')state.enabled=args.enabled;
  return route.fulfill({contentType:'application/json',body:JSON.stringify(data)})});return state;
@@ -86,10 +90,29 @@ for(const viewport of [{name:'desktop',width:1366,height:900},{name:'mobile',wid
  await mockApi(page,{signupDuplicate:true});await reviewedLegal(page);await program(page);await page.goto('/login?cadastro=1&returnTo=%2Fpromotores%3Fparticipar%3D1');await page.getByRole('button',{name:'Somente essenciais'}).click();await page.getByLabel('Seu nome',{exact:true}).fill('Pessoa Teste');await page.getByLabel('E-mail',{exact:true}).fill('existente@example.test');await page.getByLabel('Senha',{exact:true}).fill('Synthetic-Password-123');await page.getByLabel('CPF',{exact:true}).fill('52998224725');await page.getByLabel('Data de nascimento',{exact:true}).fill('1990-01-01');await page.getByLabel('Celular com DDD',{exact:true}).fill('45999999999');await page.getByRole('checkbox',{name:/Li e concordo/}).check();await page.getByRole('button',{name:'Criar conta',exact:true}).click();await expect(page.getByRole('status').filter({hasText:'Você já possui uma conta.'})).toBeVisible();await expect(page.getByRole('heading',{name:'Entrar como promotor',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Entrar na minha conta',exact:true})).toBeVisible();await expect(page.getByLabel('E-mail',{exact:true})).toHaveValue('existente@example.test');await expect(page.getByLabel('Senha',{exact:true})).toHaveValue('');await expect(page.getByRole('button',{name:'Esqueci minha senha',exact:true})).toBeVisible();await expect(page).toHaveURL(/participar%3D1/);
  })
  test('organizer sees own approved promoter link in existing dashboard',async({page,context})=>{
- await context.grantPermissions(['clipboard-read','clipboard-write']);await mockApi(page,{role:'organizador'});await reviewedLegal(page);await program(page,{profile:djProfile});await page.goto('/login');await page.getByRole('button',{name:'Somente essenciais'}).click();await page.getByLabel('E-mail',{exact:true}).fill('cliente@example.test');await page.getByLabel('Senha',{exact:true}).fill('Synthetic-Test-123');await page.getByRole('button',{name:'Entrar',exact:true}).click();await page.goto('/admin?tab=dashboard');const card=page.getByRole('region',{name:'Minha conta de promotor'});await expect(card.getByLabel('Meu link de promotor',{exact:true})).toHaveValue(new RegExp('/indicacao/'+token));await card.getByRole('button',{name:'Copiar meu link de promotor',exact:true}).click();await expect(card.getByText('Link copiado!',{exact:true})).toBeVisible();await expect(card.getByLabel('Meu link de promotor',{exact:true})).toHaveCSS('display','block');await card.screenshot({path:'test-results/promoter-link-card-'+viewport.name+'.png'});expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain(token);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await context.grantPermissions(['clipboard-read','clipboard-write']);await mockApi(page,{role:'organizador'});await reviewedLegal(page);await program(page,{profile:djProfile});await page.goto('/login');await page.getByRole('button',{name:'Somente essenciais'}).click();await page.getByLabel('E-mail',{exact:true}).fill('cliente@example.test');await page.getByLabel('Senha',{exact:true}).fill('Synthetic-Test-123');await page.getByRole('button',{name:'Entrar',exact:true}).click();await page.goto('/admin?tab=dashboard');const card=page.getByRole('region',{name:'Minha conta de promotor'});await expect(card.getByLabel('Link para cadastrar baladas',{exact:true})).toHaveValue(new RegExp('/indicacao/'+token));await card.getByRole('button',{name:'Copiar meu link de promotor',exact:true}).click();await expect(card.getByText('Link copiado!',{exact:true})).toBeVisible();await expect(card.getByLabel('Link para cadastrar baladas',{exact:true})).toHaveCSS('display','block');await card.screenshot({path:'test-results/promoter-link-card-'+viewport.name+'.png'});expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain(token);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  })
- test('owner sees promoter earnings menu and can copy own link from overview',async({page,context})=>{
- await context.grantPermissions(['clipboard-read','clipboard-write']);await mockApi(page,{role:'admin',owner:true});await reviewedLegal(page);await program(page,{profile:djProfile,owner:true});await page.goto('/login');await page.getByRole('button',{name:'Somente essenciais'}).click();await page.getByLabel('E-mail',{exact:true}).fill('ingressosaltatemporada@gmail.com');await page.getByLabel('Senha',{exact:true}).fill('Synthetic-Test-123');await page.getByRole('button',{name:'Entrar',exact:true}).click();await page.goto('/admin?tab=dashboard');await expect(page.getByRole('link',{name:/Ganhos dos promotores/})).toHaveAttribute('href','/admin/promotores');const card=page.getByRole('region',{name:'Minha conta de promotor'});await card.getByRole('button',{name:'Copiar meu link de promotor',exact:true}).click();await expect(card.getByText('Link copiado!',{exact:true})).toBeVisible();await expect(card.getByLabel('Meu link de promotor',{exact:true})).toHaveCSS('display','block');await card.screenshot({path:'test-results/promoter-link-card-'+viewport.name+'.png'});expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain('/indicacao/'+token);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ test('owner sees promoter earnings menu and can copy own link from overview',async({page,context},testInfo)=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
+  await mockApi(page,{role:'admin',owner:true})
+  await reviewedLegal(page)
+  await program(page,{profile:djProfile,owner:true})
+  await dismissAccountWelcome(page)
+  const dashboard='/admin?tab=dashboard'
+  await page.goto('/login?returnTo='+encodeURIComponent(dashboard))
+  await page.getByRole('button',{name:'Somente essenciais'}).click()
+  await page.getByLabel('E-mail',{exact:true}).fill('ingressosaltatemporada@gmail.com')
+  await page.getByLabel('Senha',{exact:true}).fill('Synthetic-Test-123')
+  await page.getByRole('button',{name:'Entrar',exact:true}).click()
+  await expect(page).toHaveURL(url=>url.pathname+url.search===dashboard)
+  await expect(page.getByRole('link',{name:/Ganhos dos promotores/})).toHaveAttribute('href','/admin/promotores')
+  const card=page.getByRole('region',{name:'Minha conta de promotor'})
+  await card.getByRole('button',{name:'Copiar meu link de promotor',exact:true}).click()
+  await expect(card.getByText('Link copiado!',{exact:true})).toBeVisible()
+  await expect(card.getByRole('textbox',{name:'Link para cadastrar baladas',exact:true})).toHaveCSS('display','block')
+  await card.screenshot({path:testInfo.outputPath('promoter-link-card-'+viewport.name+'.png')})
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain('/indicacao/'+token)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  })
  test('owner opens promoters from accounts, searches CPF and reads event commission details',async({page})=>{
  await mockApi(page,{role:'admin',owner:true});await reviewedLegal(page);await program(page,{profile:djProfile,owner:true});await page.goto('/login');await page.getByRole('button',{name:'Somente essenciais'}).click();await page.getByLabel('E-mail',{exact:true}).fill('ingressosaltatemporada@gmail.com');await page.getByLabel('Senha',{exact:true}).fill('Synthetic-Test-123');await page.getByRole('button',{name:'Entrar',exact:true}).click();await page.goto('/admin?tab=team');await expect(page.getByText(/Data de cadastro:/)).toBeVisible();await page.getByRole('button',{name:'Ver promotores',exact:true}).click();const panel=page.getByRole('region',{name:'Consulta de promotores'});await panel.getByLabel('Pesquisar por nome ou CPF').fill('00000000000');await expect(panel.getByText('Nenhum promotor encontrado.')).toBeVisible();await panel.getByLabel('Pesquisar por nome ou CPF').fill('529.982.247-25');await panel.getByRole('button',{name:/DJ Aurora/}).click();await expect(panel.getByText('Evento Indicado',{exact:true})).toBeVisible();await expect(panel.getByText('Comissão: R$ 4,00',{exact:true})).toBeVisible();await panel.locator('summary').filter({hasText:'Evento Indicado'}).click();await expect(panel.getByText('Taxa líquida usada no cálculo',{exact:true})).toBeVisible();await expect(panel.getByText('R$ 100,00',{exact:true})).toBeVisible();await expect(panel.getByText('4%',{exact:true})).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:'test-results/accounts-promoters-'+viewport.name+'.png',fullPage:true});
@@ -388,6 +411,71 @@ test('organizer edits existing commission tiers and keeps the active rate until 
  expect(calls[2]).toEqual({action:'withdraw_tier_change',payload:{eventId,id,revisionId:secondProposal}})
 })
 
+test('organizer copies saved commission tiers and validates a destination draft before sending a proposal',async({page,context})=>{
+ await context.grantPermissions(['clipboard-read','clipboard-write'])
+ await mockApi(page,{role:'admin',owner:true})
+ await reviewedLegal(page)
+ await program(page)
+ const savedTiers=[{units:10,rateBps:1250},{units:20,rateBps:2000},{units:200,rateBps:4500}]
+ const saved={id:randomUUID(),event_id:eventId,invited_name:'Promotora de origem',registered:true,active:true,
+  commission_mode:'percent',commission_value:750,commission_tiers:savedTiers,tickets:0,sales_cents:0,commission_cents:0,orders:[]}
+ const revision=randomUUID()
+ const destination={...saved,id:randomUUID(),invited_name:'Promotora de destino',commission_value:1000,
+  commission_tiers:[{units:45,rateBps:1800}],tier_revision:revision}
+ const calls=[]
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
+  const request=route.request().postDataJSON()
+  if(request.action==='list')return route.fulfill({json:[saved,destination]})
+  calls.push(request)
+  if(request.action==='propose_tiers'){
+   destination.pending_tier_change={id:randomUUID(),tiers:request.payload.tiers}
+  }
+  return route.fulfill({json:{ok:true}})
+ })
+ await login(page,'admin','/admin/evento/'+eventId+'/event_promoters')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ const sourceCard=page.locator('.event-sales-person').filter({hasText:saved.invited_name})
+ await sourceCard.locator('summary').first().click()
+ await sourceCard.getByRole('button',{name:'Editar faixas',exact:true}).click()
+ await sourceCard.getByRole('button',{name:'Copiar faixas',exact:true}).click()
+ await expect(sourceCard.getByRole('status')).toHaveText('Todas as faixas foram copiadas.')
+ const copied=await page.evaluate(()=>navigator.clipboard.readText())
+ expect(copied.split(/\r?\n/)).toEqual(['10\t12,5%','20\t20%','200\t45%'])
+
+ const destinationCard=page.locator('.event-sales-person').filter({hasText:destination.invited_name})
+ await destinationCard.locator('summary').first().click()
+ await destinationCard.getByRole('button',{name:'Editar faixas',exact:true}).click()
+ const editor=destinationCard.getByRole('form',{name:'Editar faixas de comissão'})
+ const first=editor.getByRole('group',{name:'Faixa 1',exact:true})
+ await editor.getByRole('button',{name:'Colar faixas',exact:true}).click()
+ const paste=editor.getByRole('textbox',{name:'Cole as faixas',exact:true})
+ const apply=editor.getByRole('button',{name:'Aplicar faixas',exact:true})
+ await paste.fill('10; 9%\n20; 20%')
+ await apply.click()
+ await expect(editor.getByRole('alert')).toHaveText(/porcentagem da faixa 1/)
+ await expect(first.getByLabel('A partir de (unidades)')).toHaveValue('45')
+ await expect(first.getByLabel('Comissão da faixa (%)')).toHaveValue('18')
+ await expect(editor.getByRole('group',{name:/^Faixa \d+$/})).toHaveCount(1)
+ expect(calls).toHaveLength(0)
+
+ await paste.fill(copied)
+ await apply.click()
+ await expect(editor.getByRole('status')).toHaveText('Lista aplicada ao formulário. Confira os valores antes de salvar.')
+ await expect(editor.getByRole('group',{name:/^Faixa \d+$/})).toHaveCount(3)
+ await expect(editor.getByText('10%',{exact:true})).toBeVisible()
+ for(const [index,units,rate] of [[1,'10','12,5'],[2,'20','20'],[3,'200','45']]){
+  const tier=editor.getByRole('group',{name:`Faixa ${index}`,exact:true})
+  await expect(tier.getByLabel('A partir de (unidades)')).toHaveValue(units)
+  await expect(tier.getByLabel('Comissão da faixa (%)')).toHaveValue(rate)
+ }
+ expect(calls).toHaveLength(0)
+ await editor.getByRole('button',{name:'Enviar proposta',exact:true}).click()
+ await expect(destinationCard.getByText('Alteração de faixas aguardando aceite')).toBeVisible()
+ expect(calls).toEqual([{action:'propose_tiers',payload:{
+  eventId,id:destination.id,tiers:savedTiers,expectedRevision:revision,expectedProposal:null,
+ }}])
+})
+
 test('event promoter reviews and accepts the exact progressive commission tiers',async({page})=>{
  await mockApi(page)
  await reviewedLegal(page)
@@ -451,6 +539,7 @@ test('personal monthly team shows only each member’s viewer bonus and accepts 
    ],
    network_levels:[{level:1,tickets:15,bonus_cents:480},{level:2,tickets:7,bonus_cents:122}],network_bonus_cents:602,
    monthly_terms:terms,monthly_agreement:{id:policyId,terms,accepted,effectiveFrom:'2026-11'},
+   next_event_levels:[{units:50,bonusBps:200,levelName:'Diamante'}],next_event_progress_units:47,
    monthly_commissions:{month,tickets:44,sales_cents:110000,own_cents:11000,first_cents:480,second_cents:122,total_cents:11602,pending_cents:0,available_cents:11602,paid_cents:0,own_rate_bps:1000},
   }]})
  })
@@ -458,13 +547,14 @@ test('personal monthly team shows only each member’s viewer bonus and accepts 
  await login(page,'cliente','/promotores')
  await page.getByRole('button',{name:'Somente essenciais'}).click()
  const sales=page.getByRole('region',{name:'Vendas de ingressos por evento'})
- const team=sales.getByRole('region',{name:'Minha equipe no evento'})
+ const team=sales.getByRole('region',{name:'Meus licenciados'})
  await expect(team.getByText('novembro de 2026',{exact:true})).toBeVisible()
  await expect(team.getByText(/R\$\s*110,00/)).toBeVisible()
  await expect(team.getByText(/R\$\s*6,02/)).toBeVisible()
  await expect(sales.getByText(/R\$\s*9\.999,99|private@example\.test|Faixa atual/)).toHaveCount(0)
  await expect(team.getByRole('progressbar',{name:/Combo de Jack.*44 de 50/})).toHaveAttribute('value','44')
  await expect(team.getByText('Faltam 6 unidades')).toBeVisible()
+ await expect(team.getByRole('progressbar',{name:/Diamante.*47 de 50/})).toHaveAttribute('value','47')
  const proposal=team.getByRole('form',{name:'Proposta de comissão mensal'})
  await proposal.getByText('Como funciona',{exact:true}).click()
  await expect(proposal.getByText('Até 35% somando as comissões.')).toBeVisible()
@@ -483,7 +573,7 @@ test('personal monthly team shows only each member’s viewer bonus and accepts 
  await expect(team.getByText('César Lima',{exact:true})).toBeVisible()
  await expect(team.getByText('Marina Dias',{exact:true})).toHaveCount(0)
 
- const referral=sales.getByRole('region',{name:'Indicar novos promotores'})
+ const referral=sales.getByRole('region',{name:'Link para novos licenciados'})
  await referral.getByRole('button',{name:'Gerar link de indicação'}).click()
  const shareLinks=sales.getByRole('link',{name:'Compartilhar no WhatsApp',exact:true})
  await expect(shareLinks).toHaveCount(2)
@@ -596,12 +686,61 @@ test('existing promoter copies a recruiting link and sees the two bonus levels s
  await expect(page.getByLabel('Link de divulgação')).toHaveValue(new RegExp('ep='+salesToken))
  await page.getByRole('button',{name:'Gerar link de indicação'}).click()
  await page.getByRole('button',{name:'Copiar link de indicação'}).click()
- await expect(page.getByLabel('Link para indicar promotores')).toHaveValue(new RegExp('/indicacao-promotor/'+networkToken+'$'))
+ const recruiting=page.getByRole('region',{name:'Link para novos licenciados'})
+ await expect(recruiting.getByRole('textbox',{name:'Link para novos licenciados',exact:true})).toHaveValue(new RegExp('/indicacao-promotor/'+networkToken+'$'))
  expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain(networkToken)
- await page.getByText(/Bônus por indicar promotores.*3,50/).click()
- await expect(page.getByText(/1º nível/)).toBeVisible()
- await expect(page.getByText(/2º nível/)).toBeVisible()
- await expect(page.getByText(/3º nível/)).toHaveCount(0)
+ const bonuses=page.locator('details.event-sales-bonus')
+ await bonuses.getByText(/Bônus por indicar promotores.*3,50/).click()
+ await expect(bonuses.getByText(/1º nível/)).toBeVisible()
+ await expect(bonuses.getByText(/2º nível/)).toBeVisible()
+ await expect(bonuses.getByText(/3º nível/)).toHaveCount(0)
+})
+
+test('link help distinguishes new licensees from venue registration and opens the actual team',async({page})=>{
+ await page.setViewportSize({width:390,height:844})
+ const welcome=page.getByRole('dialog',{name:'Copie seu link de promotor e comece a indicar!'})
+ await page.addLocatorHandler(welcome,welcomeDialog=>welcomeDialog.getByRole('button',{name:'Ir para meu painel',exact:true}).click(),{times:1})
+ await mockApi(page)
+ await reviewedLegal(page)
+ await program(page,{
+  profile:djProfile,
+  rates:[{id:rate,first_rate_bps:1000,recurring_rate_bps:400,first_events:15}],
+ })
+ const memberId=randomUUID(), directId=randomUUID(), networkToken=randomUUID()
+ await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>route.fulfill({json:[{
+  id:memberId,event_id:eventId,event_title:'Virada de teste',event_slug:'reveillon-exclusive-2027',
+  active:true,event_published:true,commission_mode:'percent',commission_value:1000,referral_secret:randomUUID(),
+  network_token:networkToken,network_bonus_cents:300,network_members:[
+   {id:directId,parent_id:memberId,name:'Maria',level:1,tickets:7,bonus_cents:100,rate_bps:100},
+   {id:randomUUID(),parent_id:directId,name:'Pedro',level:2,tickets:20,bonus_cents:200,rate_bps:200},
+  ],tickets:1,sales_cents:20000,commission_cents:2000,orders:[],
+ }]}))
+ await login(page,'cliente','/promotores')
+ await page.getByRole('button',{name:'Somente essenciais'}).click()
+ await expect(page.getByLabel('Link para cadastrar baladas',{exact:true})).toHaveValue(new RegExp('/indicacao/'+token+'$'))
+ const venues=page.locator('summary[aria-label="Como funciona o link para cadastrar baladas"]')
+ await venues.focus()
+ await page.keyboard.press('Enter')
+ const venueHelp=venues.locator('..')
+ await expect(venueHelp.getByText(/nos primeiros 15 eventos elegíveis/)).toBeVisible()
+ await expect(venueHelp.getByText(/taxa líquida recebida pela plataforma/)).toBeVisible()
+ await expect(venueHelp.getByText(/35%/)).toHaveCount(0)
+
+ const invite=page.getByRole('region',{name:'Link para novos licenciados'})
+ await invite.locator('summary[aria-label="Como funciona o link para novos licenciados"]').click()
+ await expect(invite.getByText(/35% por venda/)).toBeVisible()
+ await expect(invite.getByText(/15 eventos elegíveis/)).toHaveCount(0)
+ await invite.getByRole('button',{name:'Gerar link de indicação'}).click()
+ await expect(invite.getByRole('textbox',{name:'Link para novos licenciados',exact:true})).toHaveValue(new RegExp('/indicacao-promotor/'+networkToken+'$'))
+ await invite.getByRole('link',{name:'Ver meus licenciados'}).click()
+ await expect(page).toHaveURL(new RegExp('#meus-licenciados-'+memberId+'$'))
+ const team=page.getByRole('region',{name:'Meus licenciados'})
+ await expect(team.getByText('Maria',{exact:true})).toBeVisible()
+ await team.getByText('Indicações de Maria',{exact:false}).click()
+ const pedro=team.getByRole('article').filter({has:page.getByText('Pedro',{exact:true})})
+ await expect(pedro).toBeVisible()
+ await expect(pedro.getByText(/R\$\s*2,00.*2%/)).toBeVisible()
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
 })
 
 test('existing promoter accepts the displayed revision and keeps the same sales link',async({page})=>{
@@ -677,12 +816,12 @@ test('new promoter reads and accepts exact monthly terms while joining',async({p
  let joined=false
  await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_invite_info',route=>route.fulfill({json:{
   eventId,eventTitle:'Virada de teste',name:'Gabi',available:true,mode:'percent',value:1000,
-  monthlyAgreement:{id:policyId,terms},
+  monthlyAgreement:{id:policyId,terms,startingRateBps:1200,bonusBps:200,levelName:'Prata'},
  }}))
  await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
   const {action,payload}=route.request().postDataJSON()
   if(action==='join'){
-   expect(payload).toEqual({secret,accepted:true,monthlyPolicyId:policyId,monthlyTerms:terms})
+   expect(payload).toEqual({secret,accepted:true,monthlyPolicyId:policyId,monthlyTerms:terms,expectedStartingRateBps:1200,expectedBonusBps:200})
    joined=true
    return route.fulfill({json:{ok:true}})
   }
@@ -691,6 +830,8 @@ test('new promoter reads and accepts exact monthly terms while joining',async({p
  await login(page,'cliente','/convite-divulgador/'+secret)
  await page.getByRole('button',{name:'Somente essenciais'}).click()
  await expect(page.getByText('Até 35% somando as comissões.')).toBeVisible()
+ await expect(page.getByText('Prata · +2 p.p.')).toBeVisible()
+ await expect(page.getByText(/Você começa com 12% neste evento/)).toBeVisible()
  await expect(page.getByText(/50 unidades · Combo de Jack/)).toBeVisible()
  const submit=page.getByRole('button',{name:'Aceitar convite e gerar meu link'})
  await expect(submit).toBeDisabled()

@@ -9,7 +9,10 @@
   border: 1px solid var(--team-border);
   border-radius: 20px;
   background: radial-gradient(ellipse at 85% 0%, #24563e6e, transparent 58%), #0b1d15;
+  scroll-margin-block-start: 100px;
 }
+
+.event-sales-team:target { border-color: #e6c778b0; }
 
 .event-sales-team-heading {
   display: flex;
@@ -153,6 +156,19 @@
 .event-sales-team-next { grid-column: 1/-1; display: grid; gap: 6px; color: var(--team-muted); }
 .event-sales-team-max { color: var(--team-gold); }
 .event-sales-team-previous { margin-block: 14px; }
+.event-sales-team-level-unlock {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  margin-block: 12px;
+  padding: 12px 14px;
+  border: 1px solid #eaca7175;
+  border-radius: 12px;
+  background: linear-gradient(115deg, #4a3318, #27261a);
+  color: #f4d884;
+}
+.event-sales-team-level-unlock > svg { flex-shrink: 0; filter: drop-shadow(0 0 8px #dba54788); }
+.event-sales .event-sales-team-level-unlock p { margin: 5px 0 0; font-size: .9rem; }
 .event-sales-team-branch { margin: 6px 0 0 clamp(6px, 2.5vw, 27px); border-inline-start: 1px solid var(--team-border); padding-inline-start: clamp(5px, 1.4vw, 13px); }
 .event-sales-team .event-sales-team-branch > summary { display: flex; align-items: center; gap: 7px; margin: 0; padding: 7px 4px; list-style: none; font-size: .84rem; overflow-wrap: anywhere; }
 .event-sales-team-branch > summary::-webkit-details-marker { display: none; }
