@@ -173,7 +173,7 @@ test('ticket print contains QR and hides order history and page controls',async(
  state.orders.push({id:randomUUID(),user_id:userId,event_id:eventId,ticket_type_id:batch,quantity:1,status:'approved',total_cents:1000,buyer:{name:'Cliente Teste',cpf:'52998224725'},created_at:new Date().toISOString(),snapshot:{eventTitle:base.title,eventImage:base.image,eventDate:base.date,eventTime:base.time,ticketName:'Pista',batch:'1º lote'},tickets:[{id:randomUUID(),code:randomUUID(),used_at:null,cancelled:false}]})
  await login(page)
  await expect(page.locator('.my-ticket svg')).toHaveCount(1)
- await expect(page.getByRole('button',{name:'Imprimir / salvar PDF',exact:true})).toBeEnabled()
+ await expect(page.getByRole('button',{name:'Baixar ingressos em PDF (4 por página)',exact:true})).toBeEnabled()
  await page.emulateMedia({media:'print'})
  await expect(page.locator('.my-ticket svg')).toBeVisible()
  await expect(page.getByRole('heading',{name:'Meus ingressos.'})).not.toBeVisible()

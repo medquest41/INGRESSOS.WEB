@@ -30,7 +30,7 @@ for(const width of [390,1366])test('map to checkout and 8 independent tickets at
  await expect(page).toHaveURL(/\/ingressos$/)
  await expect(page.locator('.my-ticket')).toHaveCount(8)
  await expect(page.locator('.my-ticket').first()).toContainText('1/8')
- await expect(page.locator('.my-ticket').first().getByRole('button',{name:'PDF / Salvar'})).toBeVisible()
+ await expect(page.locator('.my-ticket').first().getByRole('button',{name:'PDF deste ingresso'})).toBeVisible()
  const order=await page.evaluate(()=>JSON.parse(localStorage.getItem('ingressos_platform_v2')).orders[0])
  expect(order.quantity).toBe(1);expect(order.subtotal).toBe(1200);expect(new Set(order.ticketCodes.map(t=>t.code)).size).toBe(8)
  await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:'test-results-camarotes/ingressos-'+width+'.png',fullPage:false})

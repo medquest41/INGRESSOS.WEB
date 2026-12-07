@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import { PDFDocument } from 'pdf-lib'
 import {test,expect} from './support/offline-network.js'
 async function seed(page,role='organizador',units){
  await page.addInitScript(({role,units})=>{
@@ -16,8 +18,13 @@ for(const width of [390,1280])test('local cash sale with no personal data issues
  await page.locator('.local-sale-panel').screenshot({path:'test-results-local-sale/formulario-'+width+'.png'})
  await page.getByRole('button',{name:'Confirmar recebimento e gerar ingressos',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Ingressos já emitidos',exact:true});await expect(dialog).toBeVisible();await expect(dialog.locator('.my-ticket')).toHaveCount(4)
  const codes=await dialog.locator('.my-ticket').evaluateAll(items=>items.map(item=>item.dataset.code));expect(new Set(codes).size).toBe(4);await expect(dialog.locator('.my-ticket').first()).toContainText('Venda local')
- await page.evaluate(()=>{window.print=()=>{document.body.dataset.printCalled='true'}});await dialog.getByRole('button',{name:'PDF de todos os ingressos válidos (4 por página)',exact:true}).click();await expect(page.locator('#ticket-print-document .ticket-print-sheet')).toHaveCount(1);await expect(page.locator('#ticket-print-document .my-ticket')).toHaveCount(4)
- await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));await expect(dialog.locator('.my-ticket').first()).toHaveAttribute('data-code',codes[0]);await dialog.screenshot({path:'test-results-local-sale/ingressos-'+width+'.png'})
+ const downloading=page.waitForEvent('download')
+ await dialog.getByRole('button',{name:'PDF de todos os ingressos válidos (4 por página)',exact:true}).click()
+ const download=await downloading
+ expect(download.suggestedFilename()).toMatch(/\.pdf$/i)
+ const pdf=await PDFDocument.load(await readFile(await download.path()))
+ expect(pdf.getPageCount()).toBe(1)
+ await expect(dialog.locator('.my-ticket').first()).toHaveAttribute('data-code',codes[0]);await dialog.screenshot({path:'test-results-local-sale/ingressos-'+width+'.png'})
  await dialog.getByRole('button',{name:'Fechar',exact:true}).click();await page.getByRole('button',{name:'Ver ingressos e baixar PDF'}).click();await expect(page.getByRole('dialog').locator('.my-ticket')).toHaveCount(4)
  const state=await page.evaluate(()=>JSON.parse(localStorage.getItem('ingressos_platform_v2')));expect(state.orders).toHaveLength(1);expect(state.orders[0].total).toBe(389);expect(state.orders[0].platformFee).toBe(0);expect(state.orders[0].saleChannel).toBe('local');expect(state.orders[0].buyer.cpf).toBe(null)
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
@@ -125,7 +132,7 @@ for(const kind of ['table','camarote'])test('numbered '+kind+' selection uses ex
  await expect(page.getByRole('complementary').locator('.unit-results button')).toHaveCount(15)
 })
 
-test('three cash tickets have separate editable names in the tickets and PDF',async({page})=>{
+test('three separate named cash tickets download in a single PDF',async({page})=>{
  await page.setViewportSize({width:390,height:900})
  await seed(page)
  await page.goto('/admin/evento/event-local/local_sale')
@@ -150,12 +157,12 @@ test('three cash tickets have separate editable names in the tickets and PDF',as
  const codes=await tickets.evaluateAll(items=>items.map(item=>item.dataset.code))
  expect(new Set(codes).size).toBe(3)
  for(const [index,name] of holders.entries())await expect(tickets.nth(index)).toContainText(name)
- await page.evaluate(()=>{window.print=()=>{}})
+ const downloading=page.waitForEvent('download')
  await dialog.getByRole('button',{name:/PDF de todos os ingressos/}).click()
- const printed=page.locator('#ticket-print-document .my-ticket')
- await expect(printed).toHaveCount(3)
- for(const [index,name] of holders.entries())await expect(printed.nth(index)).toContainText(name)
- await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')))
+ const download=await downloading
+ expect(download.suggestedFilename()).toMatch(/\.pdf$/i)
+ const pdf=await PDFDocument.load(await readFile(await download.path()))
+ expect(pdf.getPageCount()).toBe(1)
 })
 
 test('organizer edits the sale title and amount next to each other while preserving catalog',async({page})=>{

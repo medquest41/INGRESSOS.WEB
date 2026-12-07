@@ -1,5 +1,6 @@
 import {test,expect} from './support/offline-network.js'
 import {QRCodeReader,RGBLuminanceSource,HybridBinarizer,BinaryBitmap} from '@zxing/library'
+import {PDFDocument} from 'pdf-lib'
 for(const width of [390,1280])test('shared QR remains centered and readable at '+width,async({page})=>{
  await page.setViewportSize({width,height:1100})
  await page.route('https://camarotes-test.supabase.co/**',route=>{
@@ -24,6 +25,12 @@ for(const width of [390,1280])test('shared QR remains centered and readable at '
  },'data:image/png;base64,'+screenQR.toString('base64'))
  const decoded=new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(Uint8ClampedArray.from(raster.luminance),raster.width,raster.height))))
  expect(decoded.getText()).toBe('00000000-0000-4000-8000-000000000001')
+ const downloading=page.waitForEvent('download')
+ await page.getByRole('button',{name:'PDF / Salvar ingresso'}).click()
+ expect((await downloading).suggestedFilename()).toMatch(/\.pdf$/i)
+ const preview=page.getByRole('link',{name:'Abrir PDF',exact:true})
+ const bytes=await preview.evaluate(async link=>Array.from(new Uint8Array(await (await fetch(link.href)).arrayBuffer())))
+ expect((await PDFDocument.load(Uint8Array.from(bytes))).getPageCount()).toBe(1)
  await page.locator('.shared-ticket-page').screenshot({path:'test-results-shared-ticket/compartilhado-'+width+'.png'})
  await page.emulateMedia({media:'print'})
  await expect(page.getByRole('button',{name:'PDF / Salvar ingresso'})).toBeHidden()

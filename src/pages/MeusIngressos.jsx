@@ -8,7 +8,9 @@ import { X } from 'lucide-react'
 import {canHideUnpaidOrder,hiddenOrdersKey,readHiddenOrders} from '../utils/hiddenOrders'
 import Brand from '../components/Brand'
 import {canShowQR} from '../utils/experience'
-import {shareTicket,printTicket,printOrderTickets,printAllTickets} from '../services/ticketShare'
+import {orderPdfTickets} from '../utils/ticketPdfData'
+import {shareTicket} from '../services/ticketShare'
+import TicketPdfButton from '../components/TicketPdfButton'
 import InlinePayment from '../components/InlinePayment'
 import {getPaymentCapabilities,cancelPaymentOrder} from '../services/inlinePayment'
 import { trackMetaPurchases } from '../services/metaPurchase.js'
@@ -68,6 +70,9 @@ export default function MeusIngressos() {
   const mine = allMine.filter(order=>!hiddenIds.includes(order.id)||!canHideUnpaidOrder(order))
   const groups = [...new Set(mine.map(order=>order.eventId))].map(id=>({id,title:mine.find(order=>order.eventId===id)?.eventTitle,orders:mine.filter(order=>order.eventId===id)}))
   const selected = groups.filter(group=>!eventId || String(group.id)===eventId)
+  const pdfByOrder = new Map(selected.flatMap(group=>group.orders.map(order=>[order.id,orderPdfTickets(order)])))
+  const pdfTickets = [...pdfByOrder.values()].flat()
+  const pdfByCode = new Map(pdfTickets.map(ticket=>[ticket.code,ticket]))
   const celebrated=celebrationOrder(allMine,celebratingId)
   return <div className="tickets-page">
     <header className="simple-header"><Link to="/eventos">Eventos</Link><Brand/><button className="ghost-btn" onClick={logout}>Sair</button></header>
@@ -77,7 +82,7 @@ export default function MeusIngressos() {
       {location.state?.approved && <p role="status" className="team-success">{isLocalDemo?'Compra simulada aprovada. Seus ingressos estão abaixo.':'Pedido registrado. Confira o status abaixo.'}</p>}
       {isLocalDemo ? <p className="demo-warning">Demonstração local. Mantenha este navegador para acessar os ingressos.</p> : <button className="ghost-btn" onClick={refresh}>Atualizar pedidos</button>}
       {groups.length>0&&<div className="form-grid my-event-filter"><label>Filtrar meus ingressos por evento<select value={eventId} onChange={e=>setEventId(e.target.value)}><option value="">Todos os meus eventos</option>{groups.map(group=><option key={group.id} value={group.id}>{group.title}</option>)}</select></label></div>}
-      <button className="ghost-btn" disabled={!selected.some(group=>group.orders.some(order=>approved(order)&&!order.paymentReview&&(order.ticketCodes||[]).some(ticket=>canShowQR(order,ticket))))} onClick={printAllTickets}>Imprimir / salvar PDF (4 por página)</button>
+      <TicketPdfButton tickets={pdfTickets}>Baixar ingressos em PDF (4 por página)</TicketPdfButton>
       {hiddenCount>0&&<button className="ghost-btn" onClick={()=>{try{storeHidden([]);setEventId('')}catch{setPaymentError('Não foi possível mostrar os pedidos.')}}}>Mostrar pedidos removidos ({hiddenCount})</button>}
       {!mine.length ? <div className="tickets-empty"><h2>Você ainda não possui ingressos.</h2><Link to="/eventos" className="primary-cta">Explorar eventos</Link></div> : selected.map(group=><section className="customer-event-tickets" key={group.id} aria-label={'Meus ingressos de '+group.title}>
         <h2>{group.title}</h2>
@@ -85,16 +90,17 @@ export default function MeusIngressos() {
           <div className="customer-order-heading"><p>Pedido {order.id} • {status(order.paymentReview?'review':order.status==='pending'&&new Date(order.expiresAt).getTime()<=Date.now()?'expired':order.status==='pending'?order.paymentStatus||'pending':order.status)}</p>{canHideUnpaidOrder(order)&&<button type="button" className="customer-order-remove" aria-label={'Remover pedido não pago '+order.id} title="Remover pedido não pago da lista" disabled={Boolean(removing)} onClick={()=>removeUnpaid(order)}><X size={20}/></button>}</div>
           <details><summary>Histórico do pedido</summary>{(order.orderHistory||[]).map(item=><p key={item.id}>{new Date(item.created_at).toLocaleString('pt-BR')} • {status(item.to_status)}</p>)}</details>
           {paying===order.id&&<><InlinePayment orderId={order.id} cardEnabled={cardEnabled} onConfirmed={paymentConfirmed} onCancelled={paymentConfirmed}/><button className="ghost-btn" onClick={()=>setPaying(null)}>Fechar pagamento</button></>}
-          {approved(order)&&!order.paymentReview&&(order.ticketCodes||[]).some(ticket=>canShowQR(order,ticket))&&<div><p>{order.wristbands?'Camarote: '+order.wristbands+' pulseiras individuais • ':''}{(order.ticketCodes||[]).length} ingresso(s) emitido(s)</p><button className="ghost-btn" onClick={()=>printOrderTickets(order.id)}>PDF de todos os ingressos (4 por página)</button></div>}
+          {pdfByOrder.get(order.id).length>0&&<div><p>{order.wristbands?'Camarote: '+order.wristbands+' pulseiras individuais • ':''}{(order.ticketCodes||[]).length} ingresso(s) emitido(s)</p><TicketPdfButton tickets={pdfByOrder.get(order.id)}>PDF de todos os ingressos (4 por página)</TicketPdfButton></div>}
           <p>Total: {Number(order.total).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</p>
           {order.status==='pending'&&<><p>{new Date(order.expiresAt).getTime()>now?'Reserva até '+new Date(order.expiresAt).toLocaleString('pt-BR'):'Reserva expirada. Faça um novo pedido.'}</p>{new Date(order.expiresAt).getTime()>Date.now() && <button className="primary-small" disabled={Boolean(paying)} onClick={()=>{setPaying(order.id);setPaymentError('')}}>{paying===order.id?'Pagamento aberto abaixo':'Pagar pedido'}</button>}{cancelling===order.id?<><p>Confirma o cancelamento deste pedido ainda não pago?</p><button className="ghost-btn" onClick={async()=>{try{if(isLocalDemo)await cancelOrder(order.id);else await cancelPaymentOrder(order.id);setCancelling(null);setPaying(null);await refresh?.()}catch(err){setPaymentError(err.message)}}}>Confirmar cancelamento</button><button className="ghost-btn" onClick={()=>setCancelling(null)}>Manter pedido</button></>:<button className="ghost-btn" onClick={()=>setCancelling(order.id)}>Cancelar pedido</button>}</>}
         </section>)}
         <div className="my-ticket-grid">{group.orders.flatMap(order=>(!approved(order)||order.paymentReview?[]:order.ticketCodes||[]).map((ticket,index)=>{
           const cancelled=!approved(order)||ticket.status==='cancelled'
-          return <article className="my-ticket" data-code={ticket.code} data-order-id={order.id} data-printable={canShowQR(order,ticket)?'true':'false'} data-print-info={JSON.stringify({eventTitle:order.eventTitle,holderName:ticket.holder?.name||order.buyer?.name,ticketName:order.ticketName,batch:order.batch,eventDate:order.eventDate,eventTime:order.eventTime,number:ticketOrdinal(ticket,index),total:order.ticketCodes.length,orderId:order.id})} key={ticket.code}><img src={order.eventImage} alt={order.eventTitle} onError={e=>{e.currentTarget.style.display='none'}}/><div className="my-ticket-content">
+          const pdfTicket=pdfByCode.get(ticket.code)
+          return <article className="my-ticket" data-code={ticket.code} data-order-id={order.id} key={ticket.code}><img src={order.eventImage} alt={order.eventTitle} onError={e=>{e.currentTarget.style.display='none'}}/><div className="my-ticket-content">
             <span>{order.eventDate} • {order.eventTime}</span><h2>{order.eventTitle}</h2><p>{ticket.holder?.name||order.buyer?.name}</p><p>CPF final {(ticket.holder?.cpf||order.buyer?.cpf||'').replace(/\D/g,'').slice(-4)}</p><p>{order.ticketName} • {order.batch} • Ingresso {ticketOrdinal(ticket,index)} de {order.wristbands||order.quantity}</p><p>{order.unitLabel}</p>
             {canShowQR(order,ticket)&&<div className="qr-box"><QRCodeSVG value={ticket.code} size={180} marginSize={4} bgColor="#ffffff" fgColor="#000000"/></div>}<code>{ticket.code}</code>
-            <div className={'ticket-status '+(cancelled||ticket.used?'used':'valid')}>{cancelled?'Cancelado':ticket.used?'Já utilizado':'Válido'}</div><small>Pedido {order.id}</small>{canShowQR(order,ticket)&&<div><button className="ghost-btn" onClick={()=>printTicket(ticket.code)}>PDF deste ingresso</button><button className="ghost-btn" onClick={async()=>{try{await shareTicket(order,ticket)}catch(err){setPaymentError(err.message)}}}>Compartilhar no WhatsApp</button></div>}<p>E-mail: {order.emailDeliveryStatus==='sent'?'Enviado pelo provedor':order.emailDeliveryStatus==='pending'?'Aguardando serviço de envio':'Envio não confirmado. Os ingressos estão disponíveis aqui.'}</p>
+            <div className={'ticket-status '+(cancelled||ticket.used?'used':'valid')}>{cancelled?'Cancelado':ticket.used?'Já utilizado':'Válido'}</div><small>Pedido {order.id}</small>{canShowQR(order,ticket)&&<div>{pdfTicket&&<TicketPdfButton tickets={[pdfTicket]}>PDF deste ingresso</TicketPdfButton>}<button className="ghost-btn" onClick={async()=>{try{await shareTicket(order,ticket)}catch(err){setPaymentError(err.message)}}}>Compartilhar no WhatsApp</button></div>}<p>E-mail: {order.emailDeliveryStatus==='sent'?'Enviado pelo provedor':order.emailDeliveryStatus==='pending'?'Aguardando serviço de envio':'Envio não confirmado. Os ingressos estão disponíveis aqui.'}</p>
           </div></article>
         }))}</div>
       </section>)}

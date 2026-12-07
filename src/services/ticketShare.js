@@ -25,5 +25,3 @@ export async function shareOrderTickets(order){
  const text='Seus ingressos para '+order.eventTitle+' — '+order.ticketName+'. Links válidos por 24 horas; abra cada um para salvar o PDF.\n'+links.map((link,i)=>'Ingresso '+ticketOrdinal(tickets[i],i)+' de '+(order.wristbands||order.ticketCodes.length)+': '+link).join('\n')
  window.location.assign(whatsappUrl(text,phone))
 }
-import '../components/TicketPrint.css'
-export {printTicket,printOrderTickets,printAllTickets} from '../utils/ticketPrint'

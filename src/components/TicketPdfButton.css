@@ -1,0 +1,17 @@
+.ticket-pdf-control,
+.ticket-pdf-ready {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-inline-size: 100%;
+}
+
+.ticket-pdf-control > button,
+.ticket-pdf-ready a {
+  white-space: normal;
+}
+
+@media print {
+  .ticket-pdf-control { display: none !important; }
+}
