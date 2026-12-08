@@ -640,13 +640,14 @@ test('referred applicant signs in, requests participation and follows the approv
  await expect(page.getByRole('button',{name:'Aceitar convite e gerar meu link'})).toBeDisabled()
 })
 
-test('organizer releases a referred promoter with their own commission terms',async({page})=>{
+for(const customize of [false,true])test(`organizer approves a referred promoter with ${customize?'edited':'inherited'} commission tiers`,async({page})=>{
  await mockApi(page,{role:'admin',owner:true})
  await reviewedLegal(page)
  await program(page)
  const requestId=randomUUID()
  const calls=[]
- let pending=[{id:requestId,name:'Maria',referrer_name:'João'}]
+ const commission={mode:'percent',value:1000,tiers:[{units:30,rateBps:1500},{units:50,rateBps:2000}]}
+ let pending=[{id:requestId,name:'Maria',referrer_name:'João',inherited_commission:commission}]
  await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_network_api',route=>{
   const request=route.request().postDataJSON()
   if(request.action==='list_requests')return route.fulfill({json:pending})
@@ -660,11 +661,24 @@ test('organizer releases a referred promoter with their own commission terms',as
  await expect(page.getByRole('heading',{name:'Pedidos de promotores indicados'})).toBeVisible()
  await page.getByRole('button',{name:'Preparar convite'}).click()
  await expect(page.getByLabel('Nome do promotor')).toHaveValue('Maria')
- await page.getByLabel('Comissão (%)',{exact:true}).fill('12')
+ const baseRate=page.getByLabel('Comissão (%)',{exact:true})
+ const tiers=page.getByLabel('Comissão da faixa (%)',{exact:true})
+ await expect(baseRate).toHaveValue('10')
+ await expect(page.getByLabel('A partir de (unidades)',{exact:true}).first()).toHaveValue('30')
+ await expect(page.getByLabel('A partir de (unidades)',{exact:true}).last()).toHaveValue('50')
+ await expect(tiers.first()).toHaveValue('15')
+ await expect(tiers.last()).toHaveValue('20')
+ if(customize){
+  await baseRate.fill('12')
+  await tiers.first().fill('17,5')
+  await page.getByRole('button',{name:'Remover faixa 2'}).click()
+ }
  await page.getByRole('button',{name:'Liberar convite da indicação'}).click()
  await expect(page.getByText(/Convite liberado/)).toBeVisible()
  await expect(page.getByRole('heading',{name:'Pedidos de promotores indicados'})).toHaveCount(0)
- expect(calls).toEqual([{action:'approve_request',payload:{eventId,requestId,name:'Maria',mode:'percent',value:1200}}])
+ expect(calls).toEqual([{action:'approve_request',payload:customize
+  ?{eventId,requestId,name:'Maria',mode:'percent',value:1200,tiers:[{units:30,rateBps:1750}]}
+  :{eventId,requestId,expectedCommission:commission}}])
 })
 
 test('existing promoter copies a recruiting link and sees the two bonus levels separately',async({page,context})=>{

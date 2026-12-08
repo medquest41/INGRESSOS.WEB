@@ -22,6 +22,7 @@ export function SalesLink({url,label='Link de divulgação',copyLabel='Copiar li
  </div>
 }
 const formatRate=bps=>(bps/100).toLocaleString('pt-BR')+'%'
+const tierDraft=tiers=>tiers.map(tier=>({id:`tier-${tier.units}`,units:String(tier.units),rate:String(tier.rateBps/100).replace('.',',')}))
 
 export function EventSalesTierTerms({tiers}) {
  if(!tiers?.length)return null
@@ -92,7 +93,7 @@ function PromoterTierChanges({eventId,row,onReload,disabled}){
  function openEditor(){
   const tiers=pending?.tiers||row.commission_tiers||[]
   setDraft({
-   rows:tiers.map(tier=>({id:`tier-${tier.units}`,units:String(tier.units),rate:String(tier.rateBps/100).replace('.',',')})),
+   rows:tierDraft(tiers),
    expectedRevision:row.tier_revision??null,
    expectedProposal:pending?.id??null,
   })
@@ -168,8 +169,12 @@ export default function EventSalesPromoters({event,isPrimaryAdmin=false}){
  },[event.id])
  async function reloadPromoters(){setRows(await eventSales('list',{eventId:event.id}))}
  function selectRequest(request){
+  const commission=request?.inherited_commission
   setSelectedRequest(request)
   setName(request?.name||'')
+  setMode(commission?.mode||'percent')
+  setValue(commission ? String(commission.value/100) : '')
+  setTierRows(tierDraft(commission?.tiers||[]))
   setError('')
   setInvite('')
   setRequestNotice('')
@@ -184,7 +189,12 @@ export default function EventSalesPromoters({event,isPrimaryAdmin=false}){
    const payload={eventId:event.id,name:name.trim(),mode,value:amount}
    if(tiers.length)payload.tiers=tiers
    if(selectedRequest){
-    await eventSalesNetwork('approve_request',{...payload,requestId:selectedRequest.id})
+    const commission=selectedRequest.inherited_commission
+    const inherits=commission?.mode===mode&&commission.value===amount&&commission.tiers.length===tiers.length
+     &&tiers.every((tier,index)=>tier.units===commission.tiers[index].units&&tier.rateBps===commission.tiers[index].rateBps)
+    await eventSalesNetwork('approve_request',{
+     ...(inherits?{eventId:event.id,expectedCommission:commission}:payload),requestId:selectedRequest.id,
+    })
     setRequests(current=>current.filter(request=>request.id!==selectedRequest.id))
     setSelectedRequest(null)
     setRequestNotice('Convite liberado. A pessoa pode conferir e aceitar as condições pelo link da indicação.')
@@ -213,7 +223,7 @@ export default function EventSalesPromoters({event,isPrimaryAdmin=false}){
   {isPrimaryAdmin&&<><EventSalesTicketPermissions event={event} promoters={rows}/><EventSalesMonthlyAdmin eventId={event.id}/></>}
   {requests.length>0&&<section className="event-sales-tier-editor" aria-labelledby="event-sales-network-requests">
    <h3 id="event-sales-network-requests">Pedidos de promotores indicados</h3>
-   <p>Ao preparar o convite, você define a comissão do novo promotor. O bônus de 0,5% por nível é um valor adicional sobre as vendas dele e vale por até dois níveis.</p>
+   <p>Ao preparar o convite, confira a comissão e as faixas de quem fez a indicação. Você pode personalizar as condições para o novo promotor antes de liberar o convite.</p>
    <ul>{requests.map(request=><li key={request.id} className="event-sales-network-request">
     <span><strong>{request.name}</strong> · Indicado por {request.referrer_name}</span>
     <button className="ghost-btn" type="button" disabled={busy} onClick={()=>selectRequest(request)}>Preparar convite</button>
@@ -221,7 +231,8 @@ export default function EventSalesPromoters({event,isPrimaryAdmin=false}){
   </section>}
   <form onSubmit={create}>
    {selectedRequest&&<p role="status">
-    Convite para {selectedRequest.name}, indicação de {selectedRequest.referrer_name}. A pessoa poderá aceitar as condições pela página da indicação.{' '}
+    Convite para {selectedRequest.name}, indicação de {selectedRequest.referrer_name}.{' '}
+    {selectedRequest.inherited_commission&&'O formulário foi preenchido com as condições vigentes de quem indicou. Você pode editar os campos abaixo.'}{' '}
     <button type="button" className="ghost-btn" disabled={busy} onClick={()=>selectRequest(null)}>Cancelar seleção</button>
    </p>}
    <div className="form-grid">

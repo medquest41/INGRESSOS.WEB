@@ -667,4 +667,63 @@ await db.query('update events set published=false where id=$1',[earlyEvent])
 assert.equal((await getPhase(overlappingEvent)).monthly_agreement.bonusBps,0)
 assert.equal((await myNetworkRow(maria)).monthly_commissions.second_cents,5000)
 
-await db.close();console.log('PASS: ticket restrictions, two-level commissions, rewards, refunds, and next-event performance levels.')
+await db.exec('reset role')
+const referralCommissionMigration=await readFile(new URL('../supabase/migrations/043_event_sales_referral_commission.sql',import.meta.url),'utf8')
+await db.exec(referralCommissionMigration)
+await db.exec(referralCommissionMigration)
+const inheritanceEvent='20000000-0000-4000-8000-000000000088'
+await db.query("insert into events(id,organization_id,title,slug) values ($1,$2,'Evento com faixas herdadas','evento-faixas-herdadas')",[inheritanceEvent,org])
+const initialTiers=[{units:30,rateBps:1500},{units:50,rateBps:2000}]
+const agreedTiers=[{units:30,rateBps:1600},{units:50,rateBps:2100}]
+const pendingTiers=[{units:30,rateBps:1700},{units:50,rateBps:2200}]
+const inviteTerms=async secret=>(await db.query('select public.event_sales_invite_info($1) as data',[secret])).rows[0].data
+await identity(owner)
+const parentInvite=await rpc('create_tiered',{eventId:inheritanceEvent,name:'João',mode:'percent',value:1000,tiers:initialTiers})
+await identity(bruno)
+await rpc('join',{secret:parentInvite.invite,accepted:true,acceptanceTerms:(await inviteTerms(parentInvite.invite)).acceptanceTerms})
+const parentRow=(await rpc('mine')).find(row=>row.id===parentInvite.id)
+const change={eventId:inheritanceEvent,id:parentRow.id,expectedProposal:null}
+await identity(platformOwner)
+const agreedRevision=await rpc('propose_tiers',{...change,expectedRevision:null,tiers:agreedTiers})
+await identity(bruno)
+await rpc('accept_tiers',{id:parentRow.id,revisionId:agreedRevision.id,accepted:true,tiers:agreedTiers})
+await identity(platformOwner)
+const pendingRevision=await rpc('propose_tiers',{...change,expectedRevision:agreedRevision.id,tiers:pendingTiers})
+
+await identity(maria)
+await net('request',{token:parentRow.network_token,name:'Maria'})
+await assert.rejects(()=>net('list_requests',{eventId:inheritanceEvent}),/permissão/)
+await identity(platformOwner)
+const [referralRequest]=await net('list_requests',{eventId:inheritanceEvent})
+const inherited={mode:'percent',value:1000,tiers:agreedTiers}
+assert.deepEqual(referralRequest.inherited_commission,inherited)
+const approval={eventId:inheritanceEvent,requestId:referralRequest.id}
+await identity(maria)
+await assert.rejects(()=>net('approve_request',approval),/permissão/)
+await identity(platformOwner)
+await assert.rejects(()=>net('approve_request',{...approval,expectedCommission:{...inherited,tiers:pendingTiers}}),/faixas de quem indicou mudaram/)
+const inheritedInvite=await net('approve_request',{...approval,expectedCommission:inherited})
+
+await identity(bruno)
+await rpc('accept_tiers',{id:parentRow.id,revisionId:pendingRevision.id,accepted:true,tiers:pendingTiers})
+await identity(platformOwner)
+assert.deepEqual(await net('approve_request',{...approval,expectedCommission:inherited}),inheritedInvite)
+await identity(maria)
+const inheritedTerms=await inviteTerms(inheritedInvite.invite)
+assert.deepEqual(inheritedTerms.tiers,agreedTiers)
+assert.equal(inheritedTerms.value,1000)
+await rpc('join',{secret:inheritedInvite.invite,accepted:true,acceptanceTerms:inheritedTerms.acceptanceTerms})
+assert.deepEqual((await rpc('mine')).find(row=>row.id===inheritedInvite.id).commission_tiers,agreedTiers)
+
+await identity(pedro)
+await net('request',{token:parentRow.network_token,name:'Pedro'})
+await identity(platformOwner)
+const [customRequest]=await net('list_requests',{eventId:inheritanceEvent})
+assert.deepEqual(customRequest.inherited_commission.tiers,pendingTiers)
+const customTiers=[{units:25,rateBps:1750}]
+const customInvite=await net('approve_request',{eventId:inheritanceEvent,requestId:customRequest.id,mode:'percent',value:1200,tiers:customTiers})
+const customTerms=await inviteTerms(customInvite.invite)
+assert.equal(customTerms.value,1200)
+assert.deepEqual(customTerms.tiers,customTiers)
+
+await db.close();console.log('PASS: ticket restrictions, commissions, rewards, refunds, next-event goals, and inherited referral tiers.')
