@@ -5,7 +5,7 @@ import {PRIMARY_ADMIN_EMAIL,useAuth} from '../store/AuthStore'
 import {useEventStore} from '../store/EventStore'
 import {promoterRpc,promoterMoney,promoterPercent} from '../services/promoters'
 import {eventSales,eventSalesLink} from '../services/eventSalesPromoters'
-import {SalesFigures,SalesLink} from '../components/EventSalesPromoters'
+import {EventSalesAdminReferral,SalesFigures,SalesLink} from '../components/EventSalesPromoters'
 import './Promoters.css'
 export default function PromoterAdmin(){const {currentUser,loading}=useAuth();const owner=currentUser?.role==='admin'&&currentUser.email?.toLowerCase()===PRIMARY_ADMIN_EMAIL;const [data,setData]=useState(null),[target,setTarget]=useState(null),[page,setPage]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');async function load(){if(!owner)return;try{setData({...await promoterRpc('dashboard',{target,page}),targetKey:target,pageKey:page})}catch(e){setError(e.message)}}useEffect(()=>{let active=true;if(owner)promoterRpc('dashboard',{target,page}).then(d=>{if(active){setData({...d,targetKey:target,pageKey:page});setError('')}}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[owner,target,page]) // oxlint-disable-line react-hooks/exhaustive-deps
  async function action(name,args,success){setBusy(true);setError('');setMessage('');try{await promoterRpc(name,args);setMessage(success);await load()}catch(e){setError(e.message)}finally{setBusy(false)}}
@@ -77,6 +77,7 @@ function EventSalesForPromoter({userId}) {
     return <details className="event-sales-person" key={row.id} open={sales.length===1}>
      <summary><strong>{row.event_title}</strong> • {promoterMoney(row.commission_cents)} de comissão</summary>
      {url?<SalesLink url={url} label="Link de venda de ingressos" copyLabel="Copiar link de vendas"/>:<p>Link de vendas indisponível para este evento.</p>}
+     <EventSalesAdminReferral row={row}/>
      <SalesFigures row={row}/>
     </details>
    })}

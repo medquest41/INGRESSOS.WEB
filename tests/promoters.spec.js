@@ -221,14 +221,20 @@ test('paid VIP checkout preserves only a valid event promoter referral',async({p
  await expect(paidLink).toHaveAttribute('href',`/checkout?event=${eventId}&ticket=${batch}&q=1&vip=${listId}`)
 })
 
-test('central promoter card copies a ticket-sales link and refreshes attributed commission',async({page,context})=>{
+test('central promoter card shares each referral link and refreshes confirmed team progress',async({page,context})=>{
  await page.setViewportSize({width:390,height:860})
  await context.grantPermissions(['clipboard-read','clipboard-write'])
  await mockApi(page,{role:'admin',owner:true})
  await reviewedLegal(page)
  await program(page,{profile:djProfile,owner:true})
  const referral='90000000-0000-4000-8000-000000000031'
- const row={id:'event-seller',event_id:eventId,event_slug:'reveillon-exclusive-2027',event_title:'Festa da Virada',referral_secret:referral,tickets:2,sales_cents:9000,commission_cents:900,orders:[]}
+ const networkToken='90000000-0000-4000-8000-000000000032'
+ const member={id:'direct-promoter',name:'Maria',level:1,tickets:6,rate_bps:0,next_units:7,bonus_cents:0,monthly_accepted:true}
+ const terms={first:[{units:0,rateBps:0},{units:7,rateBps:100},{units:14,rateBps:200},{units:35,rateBps:500}],second:[{units:0,rateBps:0},{units:10,rateBps:100},{units:50,rateBps:500}]}
+ const row={id:'event-seller',event_id:eventId,event_slug:'reveillon-exclusive-2027',event_title:'Festa da Virada',invited_name:'DJ Aurora',active:true,registered:true,event_published:true,
+  referral_secret:referral,network_token:networkToken,tickets:2,sales_cents:9000,commission_cents:900,orders:[],
+  monthly_terms:terms,monthly_agreement:{accepted:true,terms},monthly_commissions:{month:'2026-12'},monthly_network_accepted:true,
+  network_members:[member,{id:'indirect-promoter',parent_id:member.id,name:'Pedro',level:2,tickets:9,rate_bps:0,next_units:10,bonus_cents:0,monthly_accepted:true}]}
  let reads=0
  await page.route('https://*.supabase.co/rest/v1/rpc/event_sales_promoters_api',route=>{
   expect(route.request().postDataJSON()).toEqual({action:'by_promoter',payload:{userId}})
@@ -248,9 +254,38 @@ test('central promoter card copies a ticket-sales link and refreshes attributed 
  expect(copied.pathname).toBe('/evento/reveillon-exclusive-2027')
  expect(copied.searchParams.get('ep')).toBe(referral)
  expect(copied.hash).toBe('#ingressos')
+ const recruiting=sales.getByRole('region',{name:/Link de indicação de novos promotores/})
+ await expect(sales.locator('.event-sales-link + .event-sales-admin-referral')).toBeVisible()
+ const referralPath=`/indicacao-promotor/${networkToken}`
+ await expect(recruiting.getByRole('textbox',{name:'Link de indicação de novos promotores',exact:true})).toHaveValue(new RegExp(referralPath+'$'))
+ await recruiting.getByRole('button',{name:'Copiar link de indicação'}).click()
+ expect(new URL(await page.evaluate(()=>navigator.clipboard.readText())).pathname).toBe(referralPath)
+ const share=new URL(await recruiting.getByRole('link',{name:'Compartilhar no WhatsApp',exact:true}).getAttribute('href'))
+ expect(share.hostname).toBe('wa.me')
+ expect(share.searchParams.get('text')).toContain(referralPath)
+ expect(share.searchParams.get('text')).toContain('DJ Aurora')
+ const progress=recruiting.getByRole('region',{name:/Ganhe até 5% sobre as vendas da sua equipe/i})
+ const direct=progress.getByRole('progressbar',{name:'Bônus de Maria'})
+ await expect(direct).toHaveAttribute('value','0')
+ await expect(direct).toHaveAttribute('max','500')
+ await expect(progress.getByText('Falta 1 unidade para chegar a 1%.',{exact:true})).toHaveCount(2)
+ await expect(progress.getByRole('progressbar',{name:'Bônus de Pedro'})).toHaveAttribute('value','0')
  row.commission_cents=1350
+ Object.assign(member,{tickets:7,rate_bps:100,next_units:14,bonus_cents:300})
  await sales.getByRole('button',{name:'Atualizar vendas'}).click()
  await expect(sales.getByText(/Comissão total apurada em vendas confirmadas/)).toContainText(/R\$\s*13,50/)
+ await expect(direct).toHaveAttribute('value','100')
+ await expect(direct).toHaveAttribute('aria-valuetext','1% de 5%')
+ await expect(progress.getByText(/Faltam 7 unidades para chegar a 2%/)).toBeVisible()
+ await expect(progress.getByText(/1% de bônus/)).toBeVisible()
+ Object.assign(member,{tickets:35,rate_bps:500,next_units:null,bonus_cents:1500})
+ await sales.getByRole('button',{name:'Atualizar vendas'}).click()
+ await expect(direct).toHaveAttribute('value','500')
+ await expect(progress.getByText('Faixa máxima de 5% atingida.')).toBeVisible()
+ row.monthly_network_accepted=false
+ await sales.getByRole('button',{name:'Atualizar vendas'}).click()
+ await expect(recruiting.getByText(/após o aceite das condições mensais/)).toBeVisible()
+ await expect(recruiting.getByRole('progressbar')).toHaveCount(0)
  await sales.getByLabel('Configurar promotor em um evento').selectOption(eventId)
  await expect(sales.getByRole('link',{name:'Abrir promotores do evento'})).toHaveAttribute('href',`/admin/evento/${eventId}/event_promoters`)
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
@@ -703,6 +738,8 @@ test('existing promoter copies a recruiting link and sees the two bonus levels s
  const recruiting=page.getByRole('region',{name:'Link para novos licenciados'})
  await expect(recruiting.getByRole('textbox',{name:'Link para novos licenciados',exact:true})).toHaveValue(new RegExp('/indicacao-promotor/'+networkToken+'$'))
  expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain(networkToken)
+ await expect(recruiting.getByText(/0,5%/)).toHaveCount(0)
+ await expect(recruiting.getByRole('progressbar')).toHaveCount(0)
  const bonuses=page.locator('details.event-sales-bonus')
  await bonuses.getByText(/Bônus por indicar promotores.*3,50/).click()
  await expect(bonuses.getByText(/1º nível/)).toBeVisible()

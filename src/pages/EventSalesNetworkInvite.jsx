@@ -87,7 +87,7 @@ function NetworkApplication({ token, member }) {
     {info && <>
       <h2>{info.eventTitle}</h2>
       <p>{info.promoterName} indicou você para divulgar este evento. O organizador analisa sua solicitação e apresenta as condições da sua comissão no convite.</p>
-      {(info.available || request?.status === 'pending' || request?.status === 'approved') && <p>Se o organizador aprovar esta indicação, suas vendas confirmadas podem gerar um bônus de 0,5% em até dois níveis de indicação. O bônus é separado da sua comissão e calculado sobre o valor dos ingressos após descontos, sem a taxa da plataforma.</p>}
+      {(info.available || request?.status === 'pending' || request?.status === 'approved') && <p>Depois da aprovação e do aceite, você entra para a equipe de {info.promoterName}. As vendas confirmadas podem gerar bônus em até dois níveis, conforme as condições vigentes do evento.</p>}
       {!memberId && (info.available ? <div>
         <Link className="primary-small" to={`${loginUrl}&cadastro=1`}>Criar minha conta</Link>{' '}
         <Link className="ghost-btn" to={loginUrl}>Já tenho conta — entrar</Link>

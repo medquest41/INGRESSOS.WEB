@@ -1,0 +1,47 @@
+.event-sales-network-progress {
+  --network-text: #ecfff4;
+  --network-muted: #bdd3c5;
+  --network-gold: #f8d992;
+  --network-border: #6c967467;
+  margin-block: 18px;
+  padding: clamp(14px, 2.8vw, 23px);
+  min-width: 0;
+  color: var(--network-text);
+  border: 1px solid #ba995f83;
+  border-radius: 19px;
+  background: radial-gradient(ellipse at 90% 0%, #57421f70, transparent 68%), #112219;
+}
+
+.event-sales-network-progress-heading,
+.event-sales-network-progress-empty,
+.event-sales-network-progress-level-header,
+.event-sales-network-progress-member-header,
+.event-sales-network-progress-numbers {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.event-sales-network-progress-heading > svg { color: var(--network-gold); flex-shrink: 0; }
+.event-sales-network-progress-heading h4 { color: var(--network-gold); margin: 0; font-size: clamp(1.12rem, 2.6vw, 1.4rem); overflow-wrap: anywhere; }
+.event-sales-network-progress-heading small { display: block; color: var(--network-muted); margin-top: 4px; }
+.event-sales-network-progress p { color: var(--network-muted); margin: 12px 0; }
+.event-sales-network-progress-empty > svg { color: var(--network-gold); flex-shrink: 0; }
+.event-sales-network-progress-levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 12px; }
+.event-sales-network-progress-level { min-width: 0; padding: 12px; border: 1px solid var(--network-border); border-radius: 14px; background: #0b1e15; }
+.event-sales-network-progress-level-header, .event-sales-network-progress-member-header, .event-sales-network-progress-numbers { justify-content: space-between; flex-wrap: wrap; }
+.event-sales-network-progress-level-header h5 { margin: 0; font-size: 1rem; }
+.event-sales-network-progress-level-header > span { display: inline-flex; align-items: center; gap: 5px; color: var(--network-gold); font-size: .82rem; font-weight: 750; }
+.event-sales-network-progress .event-sales-network-progress-thresholds { font-size: .85rem; margin: 7px 0 0; }
+.event-sales-network-progress-level ul { display: grid; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
+.event-sales-network-progress-member { padding: 11px; border: 1px solid var(--network-border); border-radius: 11px; background: #173124; overflow-wrap: anywhere; }
+.event-sales-network-progress-member-header > span { color: var(--network-gold); font-size: .78rem; font-weight: 700; }
+.event-sales-network-progress-numbers { color: var(--network-muted); font-size: .8rem; margin-top: 5px; }
+.event-sales-network-progress-numbers strong { color: var(--network-text); font-variant-numeric: tabular-nums; }
+.event-sales-network-progress-meter { display: grid; gap: 5px; margin-top: 10px; }
+.event-sales-network-progress-member small { color: var(--network-muted); }
+.event-sales-network-progress-meter progress { width: 100%; height: 8px; accent-color: #e7be63; border: 0; border-radius: 999px; overflow: hidden; }
+.event-sales-network-progress-meter progress::-webkit-progress-bar { background: #3c4e42; }
+.event-sales-network-progress-meter progress::-webkit-progress-value { background: linear-gradient(90deg, #b68237, #f8d992); }
+.event-sales-network-progress-meter progress::-moz-progress-bar { background: linear-gradient(90deg, #b68237, #f8d992); }
+.event-sales-network-progress-member .event-sales-network-progress-reached { display: block; color: var(--network-gold); font-weight: 700; margin-top: 6px; }

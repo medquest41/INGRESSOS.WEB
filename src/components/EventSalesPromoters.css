@@ -14,3 +14,23 @@
 .event-sales-tier-pending{padding:14px;margin-bottom:12px;border:1px solid #ad8c5866;border-radius:14px;background:#332b193d}
 .event-sales-tier-pending>p{margin:0}
 .event-sales-link-actions{display:flex;flex-wrap:wrap;gap:10px}
+.event-sales-admin-referral {
+  min-width: 0;
+  margin: 18px 0;
+  padding: clamp(14px, 3vw, 22px);
+  border: 1px solid #d8b86570;
+  border-radius: 16px;
+  background: radial-gradient(ellipse at top right, #dcc27121, transparent 70%), #101f16;
+}
+.event-sales-admin-referral > h4 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  color: #ffe39a;
+  font-size: clamp(1rem, 2.2vw, 1.25rem);
+  line-height: 1.35;
+}
+.event-sales-admin-referral > h4 svg { flex: none; }
+.event-sales-admin-referral > p { margin: 0; }
+.event-sales-admin-referral > .event-sales-link { padding: 0; margin: 0; background: transparent; }

@@ -1,9 +1,11 @@
-import {useEffect,useState} from 'react'
-import {eventSales,eventSalesLink,eventSalesMoney,eventSalesNetwork,commissionLabel} from '../services/eventSalesPromoters'
+import {useEffect,useId,useState} from 'react'
+import {UsersRound} from 'lucide-react'
+import {eventSales,eventSalesLink,eventSalesMoney,eventSalesNetwork,eventSalesNetworkLink,commissionLabel} from '../services/eventSalesPromoters'
 import {parseEventSalesPercent,validateEventSalesTiers} from '../utils/eventSalesTiers'
 import {whatsappUrl} from '../utils/experience'
 import EventSalesTicketPermissions from './EventSalesTicketPermissions'
 import EventSalesMonthlyAdmin from './EventSalesMonthlyAdmin'
+import EventSalesNetworkProgress from './EventSalesNetworkProgress'
 import CommissionTierClipboard from './CommissionTierClipboard'
 import './EventSalesPromoters.css'
 export function SalesLink({url,label='Link de divulgação',copyLabel='Copiar link',whatsappText,hideLabel=false}){
@@ -21,6 +23,23 @@ export function SalesLink({url,label='Link de divulgação',copyLabel='Copiar li
   <p role="status">{message}</p>
  </div>
 }
+
+export function EventSalesAdminReferral({row}) {
+ const headingId=useId()
+ const label='Link de indicação de novos promotores'
+ const url=row.active&&row.event_published!==false&&!row.event_archived?eventSalesNetworkLink(row.network_token):''
+
+ return <section className="event-sales-admin-referral" aria-labelledby={headingId}>
+  <h4 id={headingId}><UsersRound size={21} aria-hidden="true"/>{label} — faça sua equipe!</h4>
+  {url?<>
+   <p>Encaminhe este link a {row.invited_name}. As pessoas que entrarem por ele passam a integrar a equipe após aprovação e aceite do convite.</p>
+   <SalesLink url={url} label={label} hideLabel copyLabel="Copiar link de indicação"
+    whatsappText={`${row.invited_name}, este é seu link para indicar novos promotores para ${row.event_title}. Compartilhe com quem quiser convidar para sua equipe.`}/>
+  </>:<p>O link fica disponível quando o cadastro de promotor estiver ativo e o evento estiver publicado e aberto.</p>}
+  <EventSalesNetworkProgress row={row}/>
+ </section>
+}
+
 const formatRate=bps=>(bps/100).toLocaleString('pt-BR')+'%'
 const tierDraft=tiers=>tiers.map(tier=>({id:`tier-${tier.units}`,units:String(tier.units),rate:String(tier.rateBps/100).replace('.',',')}))
 
@@ -254,6 +273,7 @@ export default function EventSalesPromoters({event,isPrimaryAdmin=false}){
     <p>{row.monthly_agreement?'Programa mensal · '+(row.monthly_agreement.accepted?'Aceito':'Aguardando aceite'):commissionLabel(row)} • {row.active?'Indicações ativadas':'Indicações desativadas'}</p>
     {!row.registered&&row.invite_secret&&<SalesLink url={location.origin+'/convite-divulgador/'+row.invite_secret} label="Convite para cadastro"/>}
     {salesUrl&&<SalesLink url={salesUrl} label="Link de vendas" copyLabel="Copiar link de vendas"/>}
+    {row.registered&&<EventSalesAdminReferral row={row}/>}
     {row.active&&row.registered&&(row.event_published===false||row.event_archived)&&<p>O link de vendas fica disponível enquanto o evento estiver publicado e aberto.</p>}
     <SalesFigures row={row}/>
     {row.registered&&row.commission_mode==='percent'&&<PromoterTierChanges eventId={event.id} row={row} onReload={reloadPromoters} disabled={busy}/>}
