@@ -14,3 +14,10 @@
 .event-festival [data-motion-visible="false"] :is(.attraction-photo>svg,.location-preview-icon svg,.location-icon svg){animation-play-state:paused}
 @media(max-width:600px){.event-festival .event-about{padding:18px}.event-festival .seating-map-preview{padding:14px}.event-festival .event-hero-info>span{padding:8px 10px}}
 @media(prefers-reduced-motion:reduce){.event-festival :is(.event-about,.event-location-card,.event-location-preview,.seating-map-preview,.attraction-program-card,.purchase-summary,.event-main>.admin-panel,.vip16>article)::after,.event-festival .attraction-photo>svg,.event-festival .location-preview-icon svg,.event-festival .location-icon svg{animation:none!important}}
+
+.event-festival .event-main > .ticket-section {
+  margin-top: clamp(16px, 3vw, 36px);
+  padding-bottom: 8px;
+}
+.event-festival .ticket-section > .festival-motion-control { position: relative; z-index: 3; }
+.event-festival .event-main > .attractions-section { margin-top: clamp(42px, 6vw, 84px); }

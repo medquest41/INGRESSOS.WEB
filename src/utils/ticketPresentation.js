@@ -1,4 +1,5 @@
 import {requiredUnitCategory} from './unitSelection.js'
+import {unitKind} from './reservedUnits.js'
 export const ticketHighlights = [
   {value:'',label:'Sem destaque'},
   {value:'popular',label:'Mais vendido'},
@@ -24,6 +25,16 @@ export const ticketHighlightValue=(ticket,event)=>knownHighlight(ticketHighlight
 export const ticketHighlightText=(ticket,event)=>String(ticketHighlightSource(ticket,event)?.highlightText||'').replace(/\s+/g,' ').trim().slice(0,48)
 export const ticketHighlightLabel = (ticket,event) => ticketHighlightValue(ticket,event)==='soldout'?'':ticketHighlightValue(ticket,event)==='custom'?ticketHighlightText(ticket,event):ticketHighlights.find(item=>item.value===ticketHighlightValue(ticket,event))?.label.replace(/^Sem destaque$/,'')||''
 export const isNumberedUnit = ticket => ticket.type==='camarote'&&ticket.reservationKind!=='group'&&Number.isInteger(Number(ticket.unitNumber))&&Number(ticket.unitNumber)>0
+
+export function publicTicketOutOfStock(event, ticket, category, getRemaining) {
+ const exhausted = option => option.soldInPerson || Number(option.remaining ?? getRemaining(event, option)) === 0
+ if (!category) return exhausted(ticket)
+
+ // Category cards are selectors. Only their real numbered units hold stock.
+ const units = event.ticketTypes.filter(unit => !unit.retiredForSales && isNumberedUnit(unit) && unitKind(unit) === category.id)
+ return units.length > 0 && units.every(exhausted)
+}
+
 export function publicTicketOptions(event){
  // Removed SKUs are retained inactive by save_event for historical integrity.
  // Inactive category parents are navigation only and need live child units.

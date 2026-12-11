@@ -7,7 +7,7 @@ import FestivalLights from '../components/FestivalLights'
 import './EventFestival.css'
 import TicketJewels from '../components/TicketJewels'
 import {requiredUnitCategory} from '../utils/unitSelection'
-import {publicTicketOptions,ticketHighlightLabel,isNumberedUnit} from '../utils/ticketPresentation'
+import {publicTicketOptions,publicTicketOutOfStock,ticketHighlightLabel,isNumberedUnit} from '../utils/ticketPresentation'
 import './TicketHighlights.css'
 import EventSeating from '../components/EventSeating'
 import { eventContactPhone } from '../utils/eventContact'
@@ -97,6 +97,13 @@ export default function Evento() {
 
   const subtotal = selectedTicket ? selectedTicket.price * quantity : 0
   const { fee, total } = calculateFees(subtotal, 0, event.feeRate ?? 0.1, event.feePayer || 'buyer')
+  const ticketOptions = publicTicketOptions(event).map(ticket => {
+    const category = requiredUnitCategory(event, ticket)
+    const release = publicTicketRelease(fullEvent, ticket, releaseNow)
+    const soldOut = soldOutCelebration(fullEvent, ticket)
+    const depleted = Boolean(soldOut) || publicTicketOutOfStock(event, ticket, category, getRemaining)
+    return { ticket, category, release, soldOut, depleted }
+  }).sort((a, b) => Number(a.depleted) - Number(b.depleted))
 
   function choose(ticket) {
     const category=requiredUnitCategory(event,ticket);if(category){setSeatingCategory(category.id);setSeatingRequest(n=>n+1);return}
@@ -162,32 +169,9 @@ export default function Evento() {
       </section>
 
       <EventBackdrop event={event} />
-      <main className="event-main"><div className="festival-motion-control"><button type="button" className="ghost-btn" aria-pressed={motionPaused||motionReduced} disabled={motionReduced} onClick={toggleMotion}>{motionReduced?'Animações reduzidas pelo aparelho':motionPaused?'Ativar efeitos visuais':'Reduzir efeitos visuais'}</button></div>
-        <section className="event-information">
-          <div className="event-about">
-            <span className="section-kicker"><Sparkles size={14} />SOBRE O EVENTO</span>
-            <h2>Uma experiência criada para ser lembrada.</h2>
-            <p>{event.description}</p>
-            <div className="event-highlights">
-              {(event.highlights || []).map((highlight) => <div key={highlight}><Check size={16} />{highlight}</div>)}
-            </div>
-          </div>
-          <aside className="event-location-card">
-            <span className="location-icon"><MapPin /></span>
-            <small>LOCAL DO EVENTO</small>
-            <h3>{event.location}</h3>
-            <p>{event.address}</p>
-            <p>{event.city}</p>
-            <a href={eventMapsUrl(event)} target="_blank" rel="noreferrer">Ver localização <ChevronRight size={18} /></a>
-          </aside>
-        </section>
-
-        <section className="admin-panel"><h2>Esse rolê está ativo ✨</h2><Activity event={event} full/><p>Classificação: {event.ageRating||'Livre'}{event.requireDocument?' • Documento obrigatório na entrada':''}</p><p>{event.rules}</p><button className="primary-small" onClick={()=>{recordActivity(event.id,'share');shareLink(event.title,window.location.origin+getEventPublicPath(event))}}>Chamar amigos</button><Link className="ghost-btn" to={'/organizador/'+encodeURIComponent(event.organizerId)}>Mais deste organizador</Link>{eventContactPhone(event,organizations)&&<a className="primary-small" onClick={()=>{if(trackVisit)trackMeta('Contact',{content_ids:[String(event.id)],content_type:'product'})}} href={whatsappUrl(event.whatsappMessage||'Oi! Tenho interesse no evento '+event.title+'. Pode me ajudar?',eventContactPhone(event,organizations))} target="_blank" rel="noreferrer">Falar com o organizador no WhatsApp</a>}</section>
-        <VipPublic event={event} onPaidSelection={trackVipSelection}/>
-        <AttractionList value={event.attractions} allowDemo={isLocalDemo}/>
-        <EventSeating initialCategory={seatingCategory} openRequest={seatingRequest} event={event} getRemaining={getRemaining} onSelect={choose} onBuy={checkout} selectedId={selectedTicket?.id} local={isLocalDemo}/>
-
+      <main className="event-main">
         <section className="ticket-section" id="ingressos" ref={ticketSection}>
+          <div className="festival-motion-control"><button type="button" className="ghost-btn" aria-pressed={motionPaused||motionReduced} disabled={motionReduced} onClick={toggleMotion}>{motionReduced?'Animações reduzidas pelo aparelho':motionPaused?'Ativar efeitos visuais':'Reduzir efeitos visuais'}</button></div>
           <div className="ticket-section-title">
             <div><span className="section-kicker">ESCOLHA SUA EXPERIÊNCIA</span><h2>Ingressos disponíveis.</h2></div>
             <div className="ticket-security"><ShieldCheck size={19} /><span>Compra segura<small>Ingresso digital protegido</small></span></div>
@@ -198,19 +182,18 @@ export default function Evento() {
               {referral&&access.status==='loading'&&<p role="status">Consultando os ingressos deste link…</p>}
               {referral&&(access.status==='unavailable'||access.status==='error')&&<p role="alert">Não foi possível usar este link de divulgação. <Link to={getEventPublicPath(event)+'#ingressos'}>Ver vendas do evento</Link></p>}
               {referral&&access.status==='ready'&&event.ticketTypes.length===0&&<p>Este link ainda não tem ingressos disponíveis. <Link to={getEventPublicPath(event)+'#ingressos'}>Ver vendas do evento</Link></p>}
-              {publicTicketOptions(event).map((ticket) => {
+              {ticketOptions.map(({ticket,category,release,soldOut}) => {
                 const selected = selectedTicket?.id === ticket.id
-                const release=publicTicketRelease(fullEvent,ticket,releaseNow)
-                const soldOut=soldOutCelebration(fullEvent,ticket,releaseNow,release)
+                const remaining = category ? null : getRemaining(event, ticket)
                 return (
-                  <button key={ticket.id} data-highlight={ticket.highlight||undefined} disabled={!!soldOut||!!release||(!requiredUnitCategory(event,ticket)&&!getRemaining(event, ticket)) || !event.published || event.archived} className={`ticket-option ${selected ? 'selected' : ''} ${ticketHighlightLabel(ticket)?'ticket-highlighted':''} ${release?'ticket-upcoming':''} ${soldOut?'ticket-sold-out':''}`} onClick={() => choose(ticket)}>
+                  <button key={ticket.id} data-highlight={ticket.highlight||undefined} disabled={!!soldOut||!!release||(!category&&!remaining) || !event.published || event.archived} className={`ticket-option ${selected ? 'selected' : ''} ${ticketHighlightLabel(ticket)?'ticket-highlighted':''} ${release?'ticket-upcoming':''} ${soldOut?'ticket-sold-out':''}`} onClick={() => choose(ticket)}>
                     {!soldOut&&ticket.highlight!=='soldout'&&ticketHighlightLabel(ticket)&&<span className="ticket-highlight-ribbon">{ticketHighlightLabel(ticket)}</span>}
                     {soldOut&&<div className="sold-out-celebration"><span className="sold-out-confetti" aria-hidden="true">✦ · ✧ · ✦</span><strong>ESGOTADO</strong>{soldOut.daysLabel&&<span>{soldOut.daysLabel}</span>}<small>Obrigado por fazer parte dessa história!</small></div>}
                     <TicketJewels/><div className="ticket-option-main">
                       <div className="ticket-option-icon">{ticket.type === 'table' ? <Users /> : <Ticket />}</div>
-                      <div><span>{ticket.batch}</span><h3>{ticket.name}</h3>{release&&<div className="ticket-release-note"><CalendarDays size={20} aria-hidden="true"/><div><strong>Vendas abrem em</strong><time dateTime={release.iso}>{release.label}</time><small>Horário de Brasília{ticket.sequential?' • Depende também dos lotes anteriores':''}</small></div></div>}{ticket.sector&&<p className="ticket-sector-label">Setor: {ticket.sector}</p>}<p>{ticket.description}</p>{requiredUnitCategory(event,ticket)?<p>Escolha o número no mapa ou na lista antes de continuar. O valor e os ingressos inclusos são os da unidade selecionada.</p>:ticket.type==='individual'&&<p>Uma unidade gera 1 ingresso com QR Code individual.</p>}{ticket.type==='camarote'&&<p>{ticket.reservationKind==='group'?'Grupo completo':ticket.reservationKind==='table'?'Mesa inteira':'Unidade inteira'} • {ticket.wristbands||8} ingressos individuais</p>}</div>
+                      <div><span>{ticket.batch}</span><h3>{ticket.name}</h3>{release&&<div className="ticket-release-note"><CalendarDays size={20} aria-hidden="true"/><div><strong>Vendas abrem em</strong><time dateTime={release.iso}>{release.label}</time><small>Horário de Brasília{ticket.sequential?' • Depende também dos lotes anteriores':''}</small></div></div>}{ticket.sector&&<p className="ticket-sector-label">Setor: {ticket.sector}</p>}<p>{ticket.description}</p>{category?<p>Escolha o número no mapa ou na lista antes de continuar. O valor e os ingressos inclusos são os da unidade selecionada.</p>:ticket.type==='individual'&&<p>Uma unidade gera 1 ingresso com QR Code individual.</p>}{ticket.type==='camarote'&&<p>{ticket.reservationKind==='group'?'Grupo completo':ticket.reservationKind==='table'?'Mesa inteira':'Unidade inteira'} • {ticket.wristbands||8} ingressos individuais</p>}</div>
                     </div>
-                    <div className="ticket-option-price">{requiredUnitCategory(event,ticket)?<><strong>{release?'Em breve':'Escolher número'}</strong><span>{release?'Abertura programada':'Ver unidades disponíveis'}</span></>:<><small>A partir de</small><strong>{brl(ticket.price)}</strong><span>{release?'Abertura programada':ticketAvailabilityLabel(ticket,getRemaining(event,ticket),releaseNow)}</span></>}</div>
+                    <div className="ticket-option-price">{category?<><strong>{release?'Em breve':'Escolher número'}</strong><span>{release?'Abertura programada':'Ver unidades disponíveis'}</span></>:<><small>A partir de</small><strong>{brl(ticket.price)}</strong><span>{release?'Abertura programada':ticketAvailabilityLabel(ticket,remaining,releaseNow)}</span></>}</div>
                     <div className="ticket-selected-check"><Check size={17} /></div>
                   </button>
                 )
@@ -237,6 +220,30 @@ export default function Evento() {
             </aside>
           </div>
         </section>
+        <AttractionList value={event.attractions} allowDemo={isLocalDemo}/>
+
+        <section className="event-information">
+          <div className="event-about">
+            <span className="section-kicker"><Sparkles size={14} />SOBRE O EVENTO</span>
+            <h2>Uma experiência criada para ser lembrada.</h2>
+            <p>{event.description}</p>
+            <div className="event-highlights">
+              {(event.highlights || []).map((highlight) => <div key={highlight}><Check size={16} />{highlight}</div>)}
+            </div>
+          </div>
+          <aside className="event-location-card">
+            <span className="location-icon"><MapPin /></span>
+            <small>LOCAL DO EVENTO</small>
+            <h3>{event.location}</h3>
+            <p>{event.address}</p>
+            <p>{event.city}</p>
+            <a href={eventMapsUrl(event)} target="_blank" rel="noreferrer">Ver localização <ChevronRight size={18} /></a>
+          </aside>
+        </section>
+
+        <section className="admin-panel"><h2>Esse rolê está ativo ✨</h2><Activity event={event} full/><p>Classificação: {event.ageRating||'Livre'}{event.requireDocument?' • Documento obrigatório na entrada':''}</p><p>{event.rules}</p><button className="primary-small" onClick={()=>{recordActivity(event.id,'share');shareLink(event.title,window.location.origin+getEventPublicPath(event))}}>Chamar amigos</button><Link className="ghost-btn" to={'/organizador/'+encodeURIComponent(event.organizerId)}>Mais deste organizador</Link>{eventContactPhone(event,organizations)&&<a className="primary-small" onClick={()=>{if(trackVisit)trackMeta('Contact',{content_ids:[String(event.id)],content_type:'product'})}} href={whatsappUrl(event.whatsappMessage||'Oi! Tenho interesse no evento '+event.title+'. Pode me ajudar?',eventContactPhone(event,organizations))} target="_blank" rel="noreferrer">Falar com o organizador no WhatsApp</a>}</section>
+        <VipPublic event={event} onPaidSelection={trackVipSelection}/>
+        <EventSeating initialCategory={seatingCategory} openRequest={seatingRequest} event={event} getRemaining={getRemaining} onSelect={choose} onBuy={checkout} selectedId={selectedTicket?.id} local={isLocalDemo}/>
       </main>
 
       <footer className="event-footer-page"><Brand /><Link to="/eventos">Ver todos os eventos</Link><span>© 2026 • Todos os direitos reservados</span></footer>

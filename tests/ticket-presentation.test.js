@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {publicTicketOptions,ticketHighlightLabel} from '../src/utils/ticketPresentation.js'
+import {publicTicketOptions,publicTicketOutOfStock,ticketHighlightLabel} from '../src/utils/ticketPresentation.js'
 test('deleted inactive tickets disappear while sold-out and scheduled active tickets remain',()=>{
  const deleted={id:'deleted',name:'novoteste',type:'individual',active:false,available:1,remaining:0}
  const soldOut={id:'sold-out',type:'individual',active:true,remaining:0}
@@ -14,6 +14,16 @@ test('inactive numbered units do not resurrect deleted category cards',()=>{
  const parent={id:'parent',numberedCategoryId:'tables',active:false}
  assert.deepEqual(publicTicketOptions({ticketTypes:[parent,unit]}),[])
  assert.equal(publicTicketOptions({ticketTypes:[parent,{...unit,active:true}]}).length,1)
+})
+test('stock ordering reads the catalog balance for gated lots and the units for numbered categories',()=>{
+ const parent={id:'parent',numberedCategoryId:'table',remaining:0}
+ const unit={id:'unit',type:'camarote',reservationKind:'table',unitNumber:1,remaining:1,open:false}
+ const event={ticketTypes:[parent,unit]}
+ const gated=()=>0
+ assert.equal(publicTicketOutOfStock(event,{remaining:9,open:false},null,gated),false)
+ assert.equal(publicTicketOutOfStock(event,{remaining:0,open:true},null,gated),true)
+ assert.equal(publicTicketOutOfStock(event,parent,{id:'table'},gated),false)
+ assert.equal(publicTicketOutOfStock({ticketTypes:[parent,{...unit,soldInPerson:true}]},parent,{id:'table'},gated),true)
 })
 test('new groups and unnumbered units stay visible; numbered units use map and retired history stays hidden',()=>{
  const ticketTypes=[{id:'individual',type:'individual'},{id:'group',type:'camarote',reservationKind:'group'},{id:'unit',type:'camarote'},{id:'room',type:'camarote',unitNumber:15},{id:'table',type:'camarote',reservationKind:'table',unitNumber:1},{id:'old',type:'individual',retiredForSales:true}]

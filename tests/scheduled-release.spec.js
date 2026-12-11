@@ -1,5 +1,58 @@
 import {test,expect} from './support/offline-network.js'
 const start='2026-11-06T12:01:00Z'
+
+for(const width of [390,1280])test('ticket sales come before the lineup and depleted options come last '+width,async({page})=>{
+ await page.setViewportSize({width,height:900})
+ await page.emulateMedia({reducedMotion:'reduce'})
+ await page.addInitScript(()=>{
+  localStorage.setItem('ingressos_cookies',JSON.stringify({essential:true,analytics:false,version:16}))
+  const event={
+   id:'virada-teste',slug:'virada-teste',title:'Réveillon de teste',category:'FESTA',date:'1 de janeiro de 2027',
+   time:'22:00',location:'Praia de teste',city:'Cidade de teste',description:'Sobre a virada.',published:true,activityMode:'off',attractions:['DJ de teste'],
+   ticketTypes:[
+    {id:'camping',name:'Camping',type:'individual',active:false,available:5,price:189.9,highlight:'soldout',soldOutDays:3},
+    {id:'vip',name:'Ingresso VIP',type:'individual',active:true,available:10,price:94.5},
+    {id:'promo',name:'Pista promocional',type:'individual',active:true,available:1,price:49.89},
+    {id:'future',name:'Lote futuro',type:'individual',active:true,available:20,price:100,startsAt:'2099-01-01T00:00:00Z'},
+    {id:'mesas',name:'Mesas VIP',type:'category',numberedCategoryId:'table',active:false,available:0,price:0},
+    {id:'mesa-1',name:'Mesa VIP 01',type:'camarote',unitNumber:1,reservationKind:'table',active:true,available:1,price:390,wristbands:4},
+    {id:'rooms',name:'Camarotes',type:'category',numberedCategoryId:'camarote',active:false,available:0,price:0},
+    {id:'room-1',name:'Camarote 01',type:'camarote',unitNumber:1,active:true,available:1,soldInPerson:true,price:1500,wristbands:15},
+    {id:'pista',name:'2º lote',type:'individual',active:true,available:18,price:67.9},
+   ],
+  }
+  const orders=[{id:'approved',eventId:event.id,ticketId:'promo',quantity:1,status:'approved'}]
+  localStorage.setItem('ingressos_platform_v2',JSON.stringify({events:[event],orders,coupons:[],history:[]}))
+ })
+
+ await page.goto('/evento/virada-teste')
+ const hero=page.getByRole('heading',{name:'Réveillon de teste'})
+ const tickets=page.locator('#ingressos')
+ await expect(hero).toBeVisible()
+ await expect(hero.locator('../..')).toContainText('1 de janeiro de 2027')
+ expect(await page.locator('.event-main > :is(.ticket-section,.attractions-section,.event-information,.event-seating)').evaluateAll(sections=>sections.map(section=>section.classList[0])))
+  .toEqual(['ticket-section','attractions-section','event-information','event-seating'])
+ await expect(tickets.locator('.ticket-options h3')).toHaveText(['Ingresso VIP','Lote futuro','Mesas VIP','2º lote','Camping','Pista promocional','Camarotes'])
+
+ const option=name=>tickets.getByRole('button').filter({has:page.getByRole('heading',{name,exact:true})})
+ await expect(option('Camping')).toBeDisabled()
+ await expect(option('Camping')).toContainText('Esgotado em 3 dias')
+ await expect(option('Pista promocional')).toBeDisabled()
+ await expect(option('Lote futuro')).toContainText('Vendas abrem em')
+ await expect(option('Mesas VIP')).toBeEnabled()
+ await page.getByRole('link',{name:'Comprar ingresso',exact:true}).click()
+ await expect(page).toHaveURL(/#ingressos$/)
+ await expect(tickets.getByRole('heading',{name:'Ingressos disponíveis.'})).toBeInViewport()
+ await option('Mesas VIP').click()
+ const dialog=page.getByRole('dialog',{name:'Escolha sua unidade'})
+ await expect(dialog).toBeVisible()
+ await expect(dialog.getByRole('complementary',{name:'Lista de unidades'}).getByRole('button',{name:/Mesa 01/})).toBeEnabled()
+ await dialog.getByRole('button',{name:'Fechar seleção de unidade'}).click()
+ await option('Ingresso VIP').click()
+ await tickets.getByRole('button',{name:'Continuar para checkout'}).click()
+ await expect(page).toHaveURL(/\/checkout\?event=virada-teste&ticket=vip&q=1$/)
+})
+
 test('removed inactive ticket stays absent after reload without deleting its history',async({page})=>{
  await seed(page)
  await page.addInitScript(()=>{const state=JSON.parse(localStorage.getItem('ingressos_platform_v2'));state.events[0].ticketTypes.push({id:'deleted',type:'individual',name:'novoteste',active:false,available:1,price:1});localStorage.setItem('ingressos_platform_v2',JSON.stringify(state))})
